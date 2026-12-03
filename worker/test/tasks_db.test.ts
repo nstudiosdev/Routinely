@@ -142,6 +142,13 @@ describe("routines, documents and replan feedback", () => {
 
     await setRoutineStatus(dbEnv, first.id, "active");
     await setRoutineStatus(dbEnv, first.id, "superseded");
+
+    const row = await dbEnv.DB.prepare(
+      "SELECT status FROM routines WHERE id = ?",
+    )
+      .bind(first.id)
+      .first<{ status: string }>();
+    expect(row?.status).toBe("superseded");
   });
 
   it("insertDocumentFact/getDocsForTasks round-trip per-task facts", async () => {

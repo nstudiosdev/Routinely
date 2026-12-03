@@ -203,28 +203,21 @@ export async function deleteTask(env: Env, id: string): Promise<void> {
 // Routines -------------------------------------------------------------------
 
 export async function insertRoutine(env: Env, r: NewRoutine): Promise<Routine> {
-  // Monotonic version: MAX(version) + 1 at insert (spec §3).
+  // Monotonic version: MAX(version) + 1 computed inside the INSERT itself, so
+  // two concurrent inserts can never read the same version and hit the UNIQUE
+  // constraint (single atomic statement; SQLite serializes writers).
+  const id = crypto.randomUUID();
+  const status = r.status ?? "draft";
+  const generatedFrom = JSON.stringify(r.generatedFrom);
   const next = await env.DB.prepare(
-    "SELECT COALESCE(MAX(version), 0) + 1 AS version FROM routines",
+    `INSERT INTO routines (id, version, status, generated_from)
+     SELECT ?, COALESCE(MAX(version), 0) + 1, ?, ? FROM routines
+     RETURNING version`,
   )
+    .bind(id, status, generatedFrom)
     .first<{ version: number }>();
-  const routine: Routine = {
-    id: crypto.randomUUID(),
-    version: next?.version ?? 1,
-    status: r.status ?? "draft",
-    generatedFrom: r.generatedFrom,
-  };
-  await env.DB.prepare(
-    "INSERT INTO routines (id, version, status, generated_from) VALUES (?, ?, ?, ?)",
-  )
-    .bind(
-      routine.id,
-      routine.version,
-      routine.status,
-      JSON.stringify(routine.generatedFrom),
-    )
-    .run();
-  return routine;
+  if (!next) throw new Error("insertRoutine: insert did not return a version");
+  return { id, version: next.version, status, generatedFrom: r.generatedFrom };
 }
 
 export async function setRoutineStatus(
