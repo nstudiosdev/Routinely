@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { handleAuthSession } from "./routes/auth";
 
 // CORS ------------------------------------------------------------------------
 // Allowed origins: any localhost port (Flutter dev server) plus the configured
@@ -52,6 +53,8 @@ export default {
     let response: Response;
     if (request.method === "GET" && url.pathname === "/api/health") {
       response = Response.json({ ok: true });
+    } else if (request.method === "POST" && url.pathname === "/api/auth/session") {
+      response = await handleAuthSession(request, env);
     } else {
       response = new Response("Not Found", { status: 404 });
     }
