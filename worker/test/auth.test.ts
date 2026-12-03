@@ -12,7 +12,7 @@ import {
   HttpError,
   issueSession,
   requireAuth,
-  verifyGoogleIDToken,
+  verifyGoogleIdToken,
 } from "../src/middleware/auth";
 
 // Test-only Env: auth functions only read these two secrets.
@@ -95,7 +95,7 @@ function authContext(authorization: string | null): Context {
   return { req: { header: () => authorization }, env };
 }
 
-describe("verifyGoogleIDToken", () => {
+describe("verifyGoogleIdToken", () => {
   it("returns the profile for a valid token", async () => {
     const token = await googleToken({
       pair: keyA,
@@ -105,7 +105,7 @@ describe("verifyGoogleIDToken", () => {
       name: "Ada Lovelace",
     });
 
-    await expect(verifyGoogleIDToken(token, env)).resolves.toEqual({
+    await expect(verifyGoogleIdToken(token, env)).resolves.toEqual({
       sub: "google-sub-1",
       email: "ada@example.com",
       name: "Ada Lovelace",
@@ -115,30 +115,30 @@ describe("verifyGoogleIDToken", () => {
   it("accepts the bare accounts.google.com issuer", async () => {
     const token = await googleToken({ pair: keyA, kid: "key-a", iss: "accounts.google.com" });
 
-    const profile = await verifyGoogleIDToken(token, env);
+    const profile = await verifyGoogleIdToken(token, env);
     expect(profile.sub).toBe("subject-1");
   });
 
   it("rejects a token from an unexpected issuer", async () => {
     const token = await googleToken({ pair: keyA, kid: "key-a", iss: "https://evil.example" });
 
-    await expect401(verifyGoogleIDToken(token, env));
+    await expect401(verifyGoogleIdToken(token, env));
   });
 
   it("rejects an expired token", async () => {
     const token = await googleToken({ pair: keyA, kid: "key-a", expSeconds: -60 });
 
-    await expect401(verifyGoogleIDToken(token, env));
+    await expect401(verifyGoogleIdToken(token, env));
   });
 
   it("rejects a token minted for another audience", async () => {
     const token = await googleToken({ pair: keyA, kid: "key-a", aud: "other-client" });
 
-    await expect401(verifyGoogleIDToken(token, env));
+    await expect401(verifyGoogleIdToken(token, env));
   });
 
   it("rejects a garbage token", async () => {
-    await expect401(verifyGoogleIDToken("not-a-jwt", env));
+    await expect401(verifyGoogleIdToken("not-a-jwt", env));
   });
 
   it("refetches the JWKS exactly once on an unknown kid, then succeeds (key rotation)", async () => {
@@ -153,14 +153,14 @@ describe("verifyGoogleIDToken", () => {
       kid: "key-b",
       sub: "rotated-user",
     });
-    const profile = await verifyGoogleIDToken(rotated, env);
+    const profile = await verifyGoogleIdToken(rotated, env);
 
     expect(profile.sub).toBe("rotated-user");
     expect(jwksFetches).toBe(fetchesBefore + 1); // exactly ONE refetch
 
     // A known kid still verifies from cache — no extra fetch.
     const cached = await googleToken({ pair: keyA, kid: "key-a" });
-    await verifyGoogleIDToken(cached, env);
+    await verifyGoogleIdToken(cached, env);
     expect(jwksFetches).toBe(fetchesBefore + 1);
   });
 });

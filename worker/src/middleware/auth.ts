@@ -57,7 +57,7 @@ function getGoogleJwks(): RemoteJWKSet {
  * configured OAuth client, `iss` ∈ Google's two issuer forms, `exp` not passed).
  * Throws `HttpError(401)` for anything invalid — callers never see jose errors.
  */
-export async function verifyGoogleIDToken(idToken: string, env: Env): Promise<GoogleProfile> {
+export async function verifyGoogleIdToken(idToken: string, env: Env): Promise<GoogleProfile> {
   try {
     const { payload } = await jwtVerify(idToken, getGoogleJwks(), {
       issuer: GOOGLE_ISSUERS,
