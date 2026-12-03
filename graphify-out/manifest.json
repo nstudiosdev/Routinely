@@ -54,10 +54,10 @@
     "semantic_hash": "6c7f85efa246b07fb6749ebd29d7576c"
   },
   "worker/vitest.config.ts": {
-    "mtime": 1796275979.561041,
-    "seen": 1796276282.8136914,
-    "ast_hash": "7313e262fc65aa45fd51094aa8b783e6",
-    "semantic_hash": "7313e262fc65aa45fd51094aa8b783e6"
+    "mtime": 1796278378.7339275,
+    "seen": 1796278980.5737543,
+    "ast_hash": "578c59c8d2bc4c1c9195803096c7005b",
+    "semantic_hash": "578c59c8d2bc4c1c9195803096c7005b"
   },
   "AGENTS.md": {
     "mtime": 1796271611.603547,
@@ -124,5 +124,17 @@
     "seen": 1796276282.8136914,
     "ast_hash": "d6e775e23e841174a33c3993f67b787d",
     "semantic_hash": "d6e775e23e841174a33c3993f67b787d"
+  },
+  "worker/src/db/queries.ts": {
+    "mtime": 1796278507.5744538,
+    "seen": 1796278980.572761,
+    "ast_hash": "19e5bac43a785e5f883ef71b597f84cf",
+    "semantic_hash": "19e5bac43a785e5f883ef71b597f84cf"
+  },
+  "worker/test/tasks_db.test.ts": {
+    "mtime": 1796278351.7304583,
+    "seen": 1796278980.5737543,
+    "ast_hash": "d34aaca22c2d1f26df846703624f13a2",
+    "semantic_hash": "d34aaca22c2d1f26df846703624f13a2"
   }
 }

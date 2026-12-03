@@ -3,11 +3,14 @@
     "0": [
       "ref_cloudflare_test",
       "ref_cloudflare_vitest_plugin",
+      "ref_cloudflare_workers_types",
+      "ref_node_path",
       "ref_vitest",
       "ref_wrangler",
       "worker_package",
       "worker_package_devdependencies",
       "worker_package_devdependencies_cloudflare_vitest_plugin",
+      "worker_package_devdependencies_cloudflare_workers_types",
       "worker_package_devdependencies_vitest",
       "worker_package_devdependencies_wrangler",
       "worker_package_name",
@@ -16,6 +19,10 @@
       "worker_package_scripts_dev",
       "worker_package_scripts_test",
       "worker_package_type",
+      "worker_src_env",
+      "worker_src_env_env",
+      "worker_src_index",
+      "worker_src_index_fetch",
       "worker_test_health_test",
       "worker_vitest_config"
     ],
@@ -30,12 +37,21 @@
       "app_lib_main_myhomepage",
       "app_lib_main_myhomepagestate",
       "app_lib_main_title",
+      "app_test_widget_test",
+      "app_test_widget_test_main",
+      "package_app_main_dart",
+      "package_flutter_test_flutter_test_dart",
+      "package_material_ui_material_ui_dart",
       "state",
       "statefulwidget",
       "statelesswidget"
     ],
     "2": [
       "app_pubspec",
+      "app_pubspec_dependencies",
+      "app_pubspec_dependencies_cupertino_icons",
+      "app_pubspec_dependencies_flutter",
+      "app_pubspec_dependencies_material_ui",
       "app_pubspec_description",
       "app_pubspec_dev_dependencies",
       "app_pubspec_dev_dependencies_flutter_lints",
@@ -43,6 +59,7 @@
       "app_pubspec_environment",
       "app_pubspec_environment_sdk",
       "app_pubspec_flutter",
+      "app_pubspec_flutter_sdk",
       "app_pubspec_flutter_test_sdk",
       "app_pubspec_flutter_uses_material_design",
       "app_pubspec_name",
@@ -50,6 +67,36 @@
       "app_pubspec_version"
     ],
     "3": [
+      "worker_src_db_queries",
+      "worker_src_db_queries_docfactrow",
+      "worker_src_db_queries_insertreplanfeedback",
+      "worker_src_db_queries_newroutine",
+      "worker_src_db_queries_routine",
+      "worker_src_db_queries_routinerow",
+      "worker_src_db_queries_routinestatus",
+      "worker_src_db_queries_task_patch_columns",
+      "worker_src_db_queries_taskrow",
+      "worker_src_db_queries_tasksource",
+      "worker_src_db_queries_tasktype",
+      "worker_src_db_queries_toroutine",
+      "worker_src_db_queries_verificationmode"
+    ],
+    "4": [
+      "worker_src_db_queries_deletetask",
+      "worker_src_db_queries_docfact",
+      "worker_src_db_queries_getdocsfortasks",
+      "worker_src_db_queries_insertdocumentfact",
+      "worker_src_db_queries_insertroutine",
+      "worker_src_db_queries_inserttask",
+      "worker_src_db_queries_setroutinestatus",
+      "worker_src_db_queries_task",
+      "worker_src_db_queries_taskdraft",
+      "worker_test_tasks_db_test",
+      "worker_test_tasks_db_test_dbenv",
+      "worker_test_tasks_db_test_draft",
+      "worker_test_tasks_db_test_testenv"
+    ],
+    "5": [
       "app_web_manifest",
       "app_web_manifest_background_color",
       "app_web_manifest_description",
@@ -62,7 +109,7 @@
       "app_web_manifest_start_url",
       "app_web_manifest_theme_color"
     ],
-    "4": [
+    "6": [
       "app_analysis_options",
       "app_analysis_options_analyzer",
       "app_analysis_options_analyzer_exclude",
@@ -70,49 +117,53 @@
       "app_analysis_options_linter",
       "app_analysis_options_linter_rules"
     ],
-    "5": [
-      "ref_cloudflare_workers_types",
-      "worker_package_devdependencies_cloudflare_workers_types",
-      "worker_src_env",
-      "worker_src_env_env",
-      "worker_src_index",
-      "worker_src_index_fetch"
-    ],
-    "6": [
-      "app_pubspec_dependencies",
-      "app_pubspec_dependencies_cupertino_icons",
-      "app_pubspec_dependencies_flutter",
-      "app_pubspec_dependencies_material_ui",
-      "app_pubspec_flutter_sdk"
-    ],
     "7": [
-      "app_test_widget_test",
-      "app_test_widget_test_main",
-      "package_app_main_dart",
-      "package_flutter_test_flutter_test_dart",
-      "package_material_ui_material_ui_dart"
+      "worker_src_db_queries_gettask",
+      "worker_src_db_queries_listtasks",
+      "worker_src_db_queries_patchtask",
+      "worker_src_db_queries_totask"
     ]
   },
   "cohesion": {
-    "0": 0.14705882352941177,
-    "1": 0.16666666666666666,
-    "2": 0.15384615384615385,
-    "3": 0.18181818181818182,
-    "4": 0.3333333333333333,
-    "5": 0.4,
-    "6": 0.4,
-    "7": 0.4
+    "0": 0.10507246376811594,
+    "1": 0.11764705882352941,
+    "2": 0.1111111111111111,
+    "3": 0.15384615384615385,
+    "4": 0.16666666666666666,
+    "5": 0.18181818181818182,
+    "6": 0.3333333333333333,
+    "7": 0.5
   },
   "gods": [
+    {
+      "id": "ref_vitest",
+      "label": "vitest",
+      "degree": 5
+    },
+    {
+      "id": "worker_src_env_env",
+      "label": "Env",
+      "degree": 4
+    },
     {
       "id": "app_pubspec_dependencies",
       "label": "dependencies",
       "degree": 4
     },
     {
-      "id": "ref_vitest",
-      "label": "vitest",
+      "id": "worker_src_db_queries_gettask",
+      "label": "getTask()",
       "degree": 4
+    },
+    {
+      "id": "worker_package_scripts",
+      "label": "scripts",
+      "degree": 3
+    },
+    {
+      "id": "ref_cloudflare_vitest_plugin",
+      "label": "@cloudflare/vitest-plugin",
+      "degree": 3
     },
     {
       "id": "app_lib_main_myhomepage",
@@ -130,29 +181,9 @@
       "degree": 3
     },
     {
-      "id": "worker_package_scripts",
-      "label": "scripts",
-      "degree": 3
-    },
-    {
-      "id": "ref_cloudflare_vitest_plugin",
-      "label": "@cloudflare/vitest-plugin",
-      "degree": 3
-    },
-    {
       "id": "ref_cloudflare_workers_types",
       "label": "@cloudflare/workers-types",
       "degree": 3
-    },
-    {
-      "id": "app_analysis_options_analyzer",
-      "label": "analyzer",
-      "degree": 2
-    },
-    {
-      "id": "app_analysis_options_linter",
-      "label": "linter",
-      "degree": 2
     }
   ],
   "surprises": [],
