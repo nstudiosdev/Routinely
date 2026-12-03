@@ -1,6 +1,6 @@
 name = "routine-worker"
 main = "src/index.ts"
-compatibility_date = "2026-08-22"
+compatibility_date = "2026-11-29"
 
 # NOTE: resource IDs are placeholders so local dev (`wrangler dev`) and the
 # vitest-pool-workers suite work without Cloudflare credentials. Replace them

@@ -1,0 +1,10 @@
+{
+  "0": "package.json",
+  "1": "main.dart",
+  "2": "pubspec.yaml",
+  "3": "manifest.json",
+  "4": "analysis_options.yaml",
+  "5": "@cloudflare/workers-types",
+  "6": "dependencies",
+  "7": "widget_test.dart"
+}
