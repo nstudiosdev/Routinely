@@ -166,6 +166,11 @@
       "degree": 3
     },
     {
+      "id": "ref_cloudflare_workers_types",
+      "label": "@cloudflare/workers-types",
+      "degree": 3
+    },
+    {
       "id": "app_lib_main_myhomepage",
       "label": "MyHomePage",
       "degree": 3
@@ -178,11 +183,6 @@
     {
       "id": "app_pubspec_dev_dependencies",
       "label": "dev_dependencies",
-      "degree": 3
-    },
-    {
-      "id": "ref_cloudflare_workers_types",
-      "label": "@cloudflare/workers-types",
       "degree": 3
     }
   ],
