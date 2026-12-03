@@ -137,6 +137,8 @@ class ApiClient {
         message: response.body,
       );
     }
+    // 204 No Content (e.g. DELETE) carries no body — decode nothing.
+    if (response.body.isEmpty) return null as T;
     return jsonDecode(response.body) as T;
   }
 }

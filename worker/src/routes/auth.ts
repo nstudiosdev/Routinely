@@ -1,5 +1,5 @@
 import type { Env } from "../env";
-import { HttpError, issueSession, verifyGoogleIdToken } from "../middleware/auth";
+import { issueSession, verifyGoogleIdToken } from "../middleware/auth";
 
 /**
  * `POST /api/auth/session` — exchanges a Google ID token for a session token.
@@ -9,9 +9,8 @@ import { HttpError, issueSession, verifyGoogleIdToken } from "../middleware/auth
  *           400 when the body is malformed or `id_token` is missing;
  *           401 when the ID token fails verification.
  *
- * Errors are mapped to JSON `{ error }` bodies here so the route is
- * self-contained; the router-level `HttpError` mapping lands with the
- * authenticated task routes.
+ * `HttpError`s propagate to the router, which maps them to JSON `{ error }`
+ * bodies — one mechanism owns error shaping.
  */
 export async function handleAuthSession(request: Request, env: Env): Promise<Response> {
   let body: unknown;
@@ -29,14 +28,7 @@ export async function handleAuthSession(request: Request, env: Env): Promise<Res
     return Response.json({ error: "id_token is required" }, { status: 400 });
   }
 
-  try {
-    const profile = await verifyGoogleIdToken(idToken, env);
-    const sessionToken = await issueSession(profile, env);
-    return Response.json({ session_token: sessionToken });
-  } catch (error) {
-    if (error instanceof HttpError) {
-      return Response.json({ error: error.message }, { status: error.status });
-    }
-    throw error;
-  }
+  const profile = await verifyGoogleIdToken(idToken, env);
+  const sessionToken = await issueSession(profile, env);
+  return Response.json({ session_token: sessionToken });
 }

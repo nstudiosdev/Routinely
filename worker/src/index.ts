@@ -1,5 +1,7 @@
 import type { Env } from "./env";
+import { HttpError } from "./middleware/auth";
 import { handleAuthSession } from "./routes/auth";
+import { handleTasks } from "./routes/tasks";
 
 // CORS ------------------------------------------------------------------------
 // Allowed origins: any localhost port (Flutter dev server) plus the configured
@@ -51,12 +53,28 @@ export default {
 
     const url = new URL(request.url);
     let response: Response;
-    if (request.method === "GET" && url.pathname === "/api/health") {
-      response = Response.json({ ok: true });
-    } else if (request.method === "POST" && url.pathname === "/api/auth/session") {
-      response = await handleAuthSession(request, env);
-    } else {
-      response = new Response("Not Found", { status: 404 });
+    try {
+      if (request.method === "GET" && url.pathname === "/api/health") {
+        response = Response.json({ ok: true });
+      } else if (request.method === "POST" && url.pathname === "/api/auth/session") {
+        response = await handleAuthSession(request, env);
+      } else if (
+        url.pathname === "/api/tasks" ||
+        url.pathname.startsWith("/api/tasks/")
+      ) {
+        response = await handleTasks(request, env);
+      } else {
+        response = new Response("Not Found", { status: 404 });
+      }
+    } catch (error) {
+      // Central error shaping: every route throws HttpError for expected
+      // failures; this is the single place they become JSON `{ error }`.
+      // Anything else propagates as a genuine 500.
+      if (error instanceof HttpError) {
+        response = Response.json({ error: error.message }, { status: error.status });
+      } else {
+        throw error;
+      }
     }
     return withCors(request, response);
   },
