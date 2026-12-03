@@ -24,6 +24,10 @@ questions without re-reading files. **Query the graph before reading source file
   `graphify-out\GRAPH_TREE.html`; serve it with
   `python -m http.server <port> --directory .\graphify-out` and open in a browser.
 
+## Subagent model policy (MANDATORY)
+
+- **ALL subagents (implementers, reviewers, re-reviewers, fixers) must run on model `opencode-go/mimo-v2.6-flash`.** No other model, ever — user directive. Omitting the model parameter is forbidden (it would silently inherit a different one); always pass it explicitly.
+
 ## Source of truth
 
 - Design spec: `docs/specs/2026-12-03-context-routine-creator-design.md`
