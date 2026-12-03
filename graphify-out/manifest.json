@@ -31,9 +31,9 @@
   },
   "worker/package.json": {
     "mtime": 1796275979.561041,
-    "seen": 1796276110.831548,
+    "seen": 1796276282.8126345,
     "ast_hash": "725b76b45fb783eac36b1fa94048f603",
-    "semantic_hash": ""
+    "semantic_hash": "725b76b45fb783eac36b1fa94048f603"
   },
   "worker/src/env.ts": {
     "mtime": 1796272016.4339116,
@@ -55,9 +55,9 @@
   },
   "worker/vitest.config.ts": {
     "mtime": 1796275979.561041,
-    "seen": 1796276110.831548,
+    "seen": 1796276282.8136914,
     "ast_hash": "7313e262fc65aa45fd51094aa8b783e6",
-    "semantic_hash": ""
+    "semantic_hash": "7313e262fc65aa45fd51094aa8b783e6"
   },
   "AGENTS.md": {
     "mtime": 1796271611.603547,
@@ -121,8 +121,8 @@
   },
   "worker/package-lock.json": {
     "mtime": 1796276011.609514,
-    "seen": 1796276110.831548,
+    "seen": 1796276282.8136914,
     "ast_hash": "d6e775e23e841174a33c3993f67b787d",
-    "semantic_hash": ""
+    "semantic_hash": "d6e775e23e841174a33c3993f67b787d"
   }
 }

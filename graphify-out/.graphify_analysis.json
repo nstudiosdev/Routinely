@@ -2,12 +2,12 @@
   "communities": {
     "0": [
       "ref_cloudflare_test",
-      "ref_cloudflare_vitest_pool_workers",
+      "ref_cloudflare_vitest_plugin",
       "ref_vitest",
       "ref_wrangler",
       "worker_package",
       "worker_package_devdependencies",
-      "worker_package_devdependencies_cloudflare_vitest_pool_workers",
+      "worker_package_devdependencies_cloudflare_vitest_plugin",
       "worker_package_devdependencies_vitest",
       "worker_package_devdependencies_wrangler",
       "worker_package_name",
@@ -135,8 +135,8 @@
       "degree": 3
     },
     {
-      "id": "ref_cloudflare_vitest_pool_workers",
-      "label": "@cloudflare/vitest-pool-workers",
+      "id": "ref_cloudflare_vitest_plugin",
+      "label": "@cloudflare/vitest-plugin",
       "degree": 3
     },
     {
