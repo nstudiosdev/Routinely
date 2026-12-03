@@ -1,0 +1,22 @@
+name = "routine-worker"
+main = "src/index.ts"
+compatibility_date = "2026-08-22"
+
+# NOTE: resource IDs are placeholders so local dev (`wrangler dev`) and the
+# vitest-pool-workers suite work without Cloudflare credentials. Replace them
+# with real IDs before deploying:
+#   wrangler d1 create routine-db
+#   wrangler queues create summarize
+#   wrangler kv namespace create CACHE
+[[d1_databases]]
+binding = "DB"
+database_name = "routine-db"
+database_id = "local-dev-placeholder"
+
+[[queues.producers]]
+binding = "SUMMARIZE_QUEUE"
+queue = "summarize"
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "local-dev-placeholder"

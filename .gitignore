@@ -1,0 +1,11 @@
+# Flutter
+build/
+.dart_tool/
+
+# Node
+node_modules/
+
+# Wrangler
+wrangler.lock
+.wrangler/
+.dev.vars

@@ -1,0 +1,6 @@
+# Copy to worker/.dev.vars and fill in real values for local `wrangler dev`.
+SESSION_SECRET=
+GOOGLE_CLIENT_ID=
+NIM_API_KEY=
+# Optional; defaults to the NVIDIA NIM endpoint.
+AI_GATEWAY_URL=
