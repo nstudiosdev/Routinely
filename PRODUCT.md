@@ -42,7 +42,9 @@ locally (web). Documents are parsed client-side before upload.
 
 ## Capabilities and Constraints
 
-**[inferred]** Google sign-in → session JWT (7-day); task CRUD; PDF text
+**[inferred]** Google sign-in → session JWT (7-day); task CRUD; per-task
+document attachments (client-extracted PDF text → queued AI summary, chips
+pending/cached/failed with retry); PDF text
 extraction client-side; AI generation with max 1 clarifying-question round;
 deterministic routine validation; accept/regenerate/report-unrealistic flows.
 Clients never call the model provider directly.

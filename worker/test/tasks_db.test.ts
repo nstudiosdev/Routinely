@@ -155,8 +155,10 @@ describe("routines, documents and replan feedback", () => {
     const taskA = await insertTask(dbEnv, draft);
     const taskB = await insertTask(dbEnv, draft);
     const doc: DocFact = {
+      id: "doc-syllabus-1",
       taskId: taskA.id,
       r2Key: "docs/syllabus.pdf.txt",
+      filename: "syllabus.pdf",
       summary: "Weekly labs due every Friday",
       facts: { weight: 3, hours: 4, deadlines: ["2026-12-20"], topics: ["labs"] },
     };

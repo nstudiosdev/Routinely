@@ -1,7 +1,9 @@
 import type { Env } from "./env";
 import { HttpError } from "./middleware/auth";
 import { handleAuthSession } from "./routes/auth";
+import { handleDocuments, DOCUMENTS_PATH } from "./routes/documents";
 import { handleTasks } from "./routes/tasks";
+import { handleSummarizeBatch } from "./queue/summarize";
 
 // CORS ------------------------------------------------------------------------
 // Allowed origins: any localhost port (Flutter dev server) plus the configured
@@ -58,6 +60,9 @@ export default {
         response = Response.json({ ok: true });
       } else if (request.method === "POST" && url.pathname === "/api/auth/session") {
         response = await handleAuthSession(request, env);
+      } else if (DOCUMENTS_PATH.test(url.pathname)) {
+        // More specific than the tasks catch-all below (…/:id/documents).
+        response = await handleDocuments(request, env);
       } else if (
         url.pathname === "/api/tasks" ||
         url.pathname.startsWith("/api/tasks/")
@@ -77,5 +82,10 @@ export default {
       }
     }
     return withCors(request, response);
+  },
+
+  // summarize queue consumer (Task 7): one batch → per-message ack/retry.
+  async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    await handleSummarizeBatch(batch, env);
   },
 } satisfies ExportedHandler<Env>;

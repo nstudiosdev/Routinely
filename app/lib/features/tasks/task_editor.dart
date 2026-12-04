@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
 import '../../core/theme.dart';
+import '../../data/document_uploader.dart';
 import '../../data/task_repository.dart';
+import 'attach_document_sheet.dart';
 
 /// Task create/edit dialog — the FAB and each list tile open it.
 ///
@@ -173,12 +175,47 @@ class _TaskEditorState extends State<TaskEditor> {
     setState(() => _deadline = null);
   }
 
+  // Attach ----------------------------------------------------------------------
+
+  /// Paperclip (edit mode only — a new task has no id yet): opens the
+  /// documents sheet over the editor. On session expiry the sheet has already
+  /// popped itself; close the editor before handing navigation back, the same
+  /// order as [_submit] (the parent swaps screens and the dialog must not
+  /// outlive it).
+  Future<void> _openAttachSheet() async {
+    final task = widget.task;
+    if (task == null) return;
+    await showAttachDocumentSheet(
+      context: context,
+      taskId: task.id,
+      uploader: DocumentUploader(api: widget.repository.api),
+      onSessionExpired: () {
+        if (!mounted) return;
+        Navigator.of(context).pop();
+        widget.onSessionExpired?.call();
+      },
+    );
+  }
+
   // Build -----------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(_editing ? 'Edit task' : 'New task'),
+      title: Row(
+        children: [
+          Expanded(
+            child: Text(_editing ? 'Edit task' : 'New task'),
+          ),
+          if (_editing)
+            IconButton(
+              key: const Key('attach-documents-button'),
+              onPressed: _openAttachSheet,
+              tooltip: 'Attach documents',
+              icon: const Icon(Icons.attach_file_rounded, size: 20),
+            ),
+        ],
+      ),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 440),
         child: SingleChildScrollView(
