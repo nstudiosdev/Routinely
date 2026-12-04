@@ -14,6 +14,26 @@ export type ViolationRule =
   | "deadline"
   | "orphan";
 
+/**
+ * Day numbering — the ONE source of truth for the 0–6 convention
+ * (0 = Sunday … 6 = Saturday, matching `day_of_week` in migrations/0001_init.sql
+ * and JS `Date#getUTCDay`). Producers (prompt builders, routes) take their
+ * labels/order from here and consumers (validator, Task 11's calendar grid)
+ * mirror this array's order — so a UI grid can never invert the week.
+ */
+export const DAY_OF_WEEK_LABELS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+
+export const MIN_DAY_OF_WEEK = 0;
+export const MAX_DAY_OF_WEEK = DAY_OF_WEEK_LABELS.length - 1; // 6
+
 export interface Violation {
   rule: ViolationRule;
   blockId: string;

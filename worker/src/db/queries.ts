@@ -276,6 +276,139 @@ export async function setRoutineStatus(
     .run();
 }
 
+/** Reads one routine by id; `null` when it does not exist. */
+export async function getRoutine(env: Env, id: string): Promise<Routine | null> {
+  const row = await env.DB.prepare(
+    "SELECT id, version, status, generated_from FROM routines WHERE id = ?",
+  )
+    .bind(id)
+    .first<RoutineRow>();
+  return row ? toRoutine(row) : null;
+}
+
+/**
+ * Marks the routine `active` (explicit Accept — nothing else ever activates a
+ * version) and atomically moves every other active routine to `superseded`.
+ * Accepting an older version therefore also serves as one-tap rollback
+ * (spec §5), which is exactly "previous active → superseded".
+ */
+export async function acceptRoutine(env: Env, id: string): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE routines SET status = 'superseded' WHERE status = 'active' AND id <> ?",
+    ).bind(id),
+    env.DB.prepare("UPDATE routines SET status = 'active' WHERE id = ?").bind(id),
+  ]);
+}
+
+// Schedule blocks -------------------------------------------------------------
+
+/** Row shape accepted when persisting the blocks of a generated routine. */
+export interface NewScheduleBlock {
+  id: string;
+  taskId: string;
+  /** 0 = Sunday … 6 = Saturday (day_of_week). */
+  day: number;
+  /** 'HH:MM' */
+  start: string;
+  /** 'HH:MM' */
+  end: string;
+  kind: "fixed" | "flexible";
+}
+
+/** Inserts one routine's blocks in a single transactional batch. */
+export async function insertScheduleBlocks(
+  env: Env,
+  routineId: string,
+  blocks: NewScheduleBlock[],
+): Promise<void> {
+  if (blocks.length === 0) return;
+  await env.DB.batch(
+    blocks.map((b) =>
+      env.DB.prepare(
+        `INSERT INTO schedule_blocks
+           (id, routine_id, task_id, day_of_week, start_time, end_time, kind)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(b.id, routineId, b.taskId, b.day, b.start, b.end, b.kind),
+    ),
+  );
+}
+
+/** Reads one block's identity; `null` when it does not exist (or was deleted). */
+export async function getScheduleBlock(
+  env: Env,
+  id: string,
+): Promise<{ id: string; routineId: string; taskId: string | null } | null> {
+  const row = await env.DB.prepare(
+    "SELECT id, routine_id, task_id FROM schedule_blocks WHERE id = ?",
+  )
+    .bind(id)
+    .first<{ id: string; routine_id: string; task_id: string | null }>();
+  return row ? { id: row.id, routineId: row.routine_id, taskId: row.task_id } : null;
+}
+
+// Fixed events ----------------------------------------------------------------
+
+/** Raw `fixed_events` row — callers map `recurRule` to weekday numbers. */
+export interface FixedEventRecord {
+  id: string;
+  title: string;
+  recurRule: string;
+  startTime: string;
+  durationMinutes: number;
+  bufferBeforeMinutes: number;
+  bufferAfterMinutes: number;
+}
+
+export async function listFixedEvents(env: Env): Promise<FixedEventRecord[]> {
+  const rows = await env.DB.prepare(
+    `SELECT id, title, recur_rule, start_time, duration_minutes,
+            buffer_before_minutes, buffer_after_minutes
+     FROM fixed_events ORDER BY rowid`,
+  ).all<{
+    id: string;
+    title: string;
+    recur_rule: string;
+    start_time: string;
+    duration_minutes: number;
+    buffer_before_minutes: number;
+    buffer_after_minutes: number;
+  }>();
+  return rows.results.map((row) => ({
+    id: row.id,
+    title: row.title,
+    recurRule: row.recur_rule,
+    startTime: row.start_time,
+    durationMinutes: row.duration_minutes,
+    bufferBeforeMinutes: row.buffer_before_minutes,
+    bufferAfterMinutes: row.buffer_after_minutes,
+  }));
+}
+
+// Profiles --------------------------------------------------------------------
+
+/**
+ * `profiles.settings` JSON for the signed-in user (restrictions, available
+ * hours window). Missing row / malformed JSON → `{}` (nothing asserted).
+ */
+export async function getProfileSettings(
+  env: Env,
+  googleSub: string,
+): Promise<Record<string, unknown>> {
+  const row = await env.DB.prepare("SELECT settings FROM profiles WHERE google_sub = ?")
+    .bind(googleSub)
+    .first<{ settings: string }>();
+  if (row === null) return {};
+  try {
+    const parsed: unknown = JSON.parse(row.settings);
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 // Task documents -------------------------------------------------------------
 
 /**
@@ -428,4 +561,25 @@ export async function insertReplanFeedback(
   )
     .bind(f.blockId, f.reason)
     .run();
+}
+
+/**
+ * The last `limit` feedback reasons, oldest first — fed into every future
+ * generation prompt (spec §3 invariant). The limit is clamped so the query
+ * can never be asked for an unbounded window.
+ */
+export async function listReplanFeedback(
+  env: Env,
+  limit: number,
+): Promise<{ blockId: string; reason: string }[]> {
+  const bounded = Math.min(50, Math.max(1, Math.trunc(limit)));
+  const rows = await env.DB.prepare(
+    `SELECT block_id, reason FROM replan_feedback
+     ORDER BY rowid DESC LIMIT ?`,
+  )
+    .bind(bounded)
+    .all<{ block_id: string; reason: string }>();
+  return rows.results
+    .map((row) => ({ blockId: row.block_id, reason: row.reason }))
+    .reverse(); // chronological for the prompt
 }

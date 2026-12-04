@@ -1,0 +1,462 @@
+import {
+  SELF,
+  applyD1Migrations,
+  env as cloudflareEnv,
+  type D1Migration,
+} from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { issueSession } from "../src/middleware/auth";
+import { callModel, RateLimitedError } from "../src/ai/gateway";
+import type { Env } from "../src/env";
+
+// The generation flow's ONE model path is mocked — never real NIM
+// (Task 8 brief: tests `vi.mock` the gateway — same pattern as summarize.test.ts).
+vi.mock("../src/ai/gateway", () => ({
+  callModel: vi.fn(),
+  RateLimitedError: class RateLimitedError extends Error {},
+}));
+const callModelMock = vi.mocked(callModel);
+
+// Migrations are injected as a test-only binding by vitest.config.ts (read in
+// Node) — same pattern as tasks_routes.test.ts.
+type TestEnv = Env & { TEST_MIGRATIONS: D1Migration[] };
+const env = cloudflareEnv as unknown as TestEnv;
+
+let authHeader: string;
+
+function url(path: string): string {
+  return `https://example.com${path}`;
+}
+
+function jsonHeaders(): Record<string, string> {
+  return { "content-type": "application/json", Authorization: authHeader };
+}
+
+interface PostResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+/**
+ * POST helper. With no `body` option the request goes out bodyless — the
+ * generate endpoint must tolerate an empty body (only `answers` is optional).
+ */
+async function post(
+  path: string,
+  options: { body?: string; headers?: Record<string, string> } = {},
+): Promise<PostResult> {
+  const response = await SELF.fetch(url(path), {
+    method: "POST",
+    headers: options.headers ?? jsonHeaders(),
+    ...(options.body !== undefined && { body: options.body }),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? {} : (JSON.parse(text) as Record<string, unknown>),
+  };
+}
+
+async function createTask(title: string, deadline?: string): Promise<string> {
+  const created = await post("/api/tasks", {
+    body: JSON.stringify({ title, type: "obligation", ...(deadline && { deadline }) }),
+  });
+  expect(created.status).toBe(201);
+  return (created.body.task as { id: string }).id;
+}
+
+/** Model output: a single valid block for the given task. */
+function blocksJson(taskId: string): string {
+  return JSON.stringify({
+    blocks: [{ taskId, day: 1, start: "09:00", end: "11:00", kind: "flexible" }],
+  });
+}
+
+async function countRows(
+  table: "routines" | "schedule_blocks" | "replan_feedback",
+): Promise<number> {
+  const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{
+    n: number;
+  }>();
+  return row?.n ?? 0;
+}
+
+interface RoutineRow {
+  id: string;
+  version: number;
+  status: string;
+}
+
+async function getRoutineRow(id: string): Promise<RoutineRow | null> {
+  return env.DB.prepare("SELECT id, version, status FROM routines WHERE id = ?")
+    .bind(id)
+    .first<RoutineRow>();
+}
+
+/** All model messages of one callModel invocation, joined for assertions. */
+function promptOf(callIndex: number): string {
+  const call = callModelMock.mock.calls[callIndex];
+  expect(call).toBeDefined();
+  return call![0].messages.map((m) => m.content).join("\n");
+}
+
+beforeAll(async () => {
+  await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+  const sessionToken = await issueSession(
+    { sub: "google-sub-1", email: "ada@example.com" },
+    env,
+  );
+  authHeader = `Bearer ${sessionToken}`;
+});
+
+// The isolate keeps D1 storage between tests — clear everything generation
+// touches (FK order: feedback → blocks → routines, documents → tasks).
+// Mocks are reset per test so each case scripts its own model behaviour.
+beforeEach(async () => {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM replan_feedback"),
+    env.DB.prepare("DELETE FROM schedule_blocks"),
+    env.DB.prepare("DELETE FROM routines"),
+    env.DB.prepare("DELETE FROM task_documents"),
+    env.DB.prepare("DELETE FROM fixed_events"),
+    env.DB.prepare("DELETE FROM tasks"),
+  ]);
+  callModelMock.mockReset();
+});
+
+describe("POST /api/routines/generate", () => {
+  it("(a) valid blocks JSON → 200 draft, rows in routines + schedule_blocks, violations computed", async () => {
+    const taskId = await createTask("Learn guitar");
+    // Two overlapping blocks → the deterministic validator must flag overlap.
+    callModelMock.mockResolvedValue(
+      JSON.stringify({
+        blocks: [
+          { taskId, day: 1, start: "09:00", end: "11:00", kind: "flexible" },
+          { taskId, day: 1, start: "10:00", end: "12:00", kind: "flexible" },
+        ],
+      }),
+    );
+
+    const generated = await post("/api/routines/generate");
+
+    expect(generated.status).toBe(200);
+    expect(generated.body.status).toBe("draft");
+    expect(generated.body.questions).toBeUndefined();
+    expect(typeof generated.body.routineId).toBe("string");
+    expect(generated.body.version).toBe(1);
+
+    // Violations are computed deterministically (Task 9's validateRoutine)…
+    const violations = generated.body.violations as Array<{
+      rule: string;
+      blockId: string;
+    }>;
+    expect(violations).toHaveLength(1);
+    expect(violations[0].rule).toBe("overlap");
+
+    // …and reference a block that really exists in schedule_blocks.
+    const storedIds = await env.DB.prepare(
+      "SELECT id FROM schedule_blocks WHERE routine_id = ?",
+    )
+      .bind(generated.body.routineId)
+      .all<{ id: string }>();
+    expect(storedIds.results.map((r) => r.id)).toContain(violations[0].blockId);
+
+    // D1 rows: draft routine + its two blocks.
+    const routine = await getRoutineRow(generated.body.routineId as string);
+    expect(routine?.status).toBe("draft");
+    expect(await countRows("schedule_blocks")).toBe(2);
+    const first = await env.DB.prepare(
+      `SELECT task_id, day_of_week, start_time, end_time, kind
+       FROM schedule_blocks WHERE routine_id = ? ORDER BY start_time LIMIT 1`,
+    )
+      .bind(generated.body.routineId)
+      .first<Record<string, unknown>>();
+    expect(first).toMatchObject({
+      task_id: taskId,
+      day_of_week: 1,
+      start_time: "09:00",
+      end_time: "11:00",
+      kind: "flexible",
+    });
+
+    // ONE sufficiency/generation prompt — no hidden extra calls.
+    expect(callModelMock).toHaveBeenCalledTimes(1);
+    // The prompt embeds structured task facts (task row), not raw files.
+    expect(promptOf(0)).toContain("Learn guitar");
+    expect(promptOf(0)).toContain(taskId);
+  });
+
+  it("(b) mock returns { questions } → 200 needs_questions, NO routine row", async () => {
+    await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(
+      JSON.stringify({ questions: ["What time do your guitar lessons start?"] }),
+    );
+
+    const generated = await post("/api/routines/generate");
+
+    expect(generated.status).toBe(200);
+    expect(generated.body.status).toBe("needs_questions");
+    expect(generated.body.questions).toEqual([
+      "What time do your guitar lessons start?",
+    ]);
+    expect(generated.body.routineId).toBeNull();
+    expect(generated.body.version).toBeNull();
+    expect(generated.body.violations).toEqual([]);
+
+    expect(await countRows("routines")).toBe(0);
+    expect(await countRows("schedule_blocks")).toBe(0);
+    expect(callModelMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("(c) mock returns invalid JSON twice → exactly 2 callModel calls, 422 generation_failed", async () => {
+    await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(
+      "I am sorry, I cannot produce a routine right now.",
+    );
+
+    const generated = await post("/api/routines/generate");
+
+    expect(generated.status).toBe(422);
+    expect(generated.body.error).toBe("generation_failed");
+
+    // Review Focus 2: exactly ONE repair re-call, then stop — no retry storm.
+    expect(callModelMock).toHaveBeenCalledTimes(2);
+    expect(await countRows("routines")).toBe(0);
+    expect(await countRows("schedule_blocks")).toBe(0);
+  });
+
+  it("repair path: first reply invalid, second valid → 200 draft in exactly 2 calls", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock
+      .mockResolvedValueOnce("sorry, no json here")
+      .mockResolvedValueOnce(blocksJson(taskId));
+
+    const generated = await post("/api/routines/generate");
+
+    expect(generated.status).toBe(200);
+    expect(generated.body.status).toBe("draft");
+    expect(callModelMock).toHaveBeenCalledTimes(2);
+    // The repair is an appended message, not a rebuilt prompt.
+    expect(callModelMock.mock.calls[1][0].messages.length).toBe(
+      callModelMock.mock.calls[0][0].messages.length + 1,
+    );
+  });
+
+  it("blocks referencing an unknown taskId are rejected by the zod gate (→ 422, bounded)", async () => {
+    await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(
+      JSON.stringify({
+        blocks: [
+          { taskId: "not-a-real-task", day: 1, start: "09:00", end: "10:00", kind: "flexible" },
+        ],
+      }),
+    );
+
+    const generated = await post("/api/routines/generate");
+
+    expect(generated.status).toBe(422);
+    expect(generated.body.error).toBe("generation_failed");
+    expect(callModelMock).toHaveBeenCalledTimes(2);
+    expect(await countRows("routines")).toBe(0);
+  });
+
+  it("an upstream RateLimitedError surfaces as a clean 429 { error }, not a retry storm", async () => {
+    await createTask("Learn guitar");
+    callModelMock.mockRejectedValue(new RateLimitedError("40 RPM exceeded"));
+
+    const generated = await post("/api/routines/generate");
+
+    expect(generated.status).toBe(429);
+    expect(generated.body.error).toBe("rate_limited");
+    expect(callModelMock).toHaveBeenCalledTimes(1);
+    expect(await countRows("routines")).toBe(0);
+  });
+
+  it("optional answers body is fed back into the prompt (the single clarifying round)", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(blocksJson(taskId));
+
+    const generated = await post("/api/routines/generate", {
+      body: JSON.stringify({ answers: ["Lessons are Tuesdays 18:00–19:00."] }),
+    });
+
+    expect(generated.status).toBe(200);
+    expect(promptOf(0)).toContain("Lessons are Tuesdays 18:00–19:00.");
+  });
+
+  it("unauthenticated generate → 401 { error } and no model call", async () => {
+    const generated = await post("/api/routines/generate", {
+      headers: { "content-type": "application/json" },
+    });
+
+    expect(generated.status).toBe(401);
+    expect(typeof generated.body.error).toBe("string");
+    expect(callModelMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("routine versioning endpoints", () => {
+  it("(d) regenerate → new version = old+1, old routine untouched and still readable", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(blocksJson(taskId));
+
+    const first = await post("/api/routines/generate");
+    expect(first.status).toBe(200);
+    expect(first.body.version).toBe(1);
+    const firstId = first.body.routineId as string;
+    const firstBlocks = await countRows("schedule_blocks");
+
+    const regenerated = await post(`/api/routines/${firstId}/regenerate`);
+    expect(regenerated.status).toBe(200);
+    expect(regenerated.body.status).toBe("draft");
+    expect(regenerated.body.version).toBe((first.body.version as number) + 1);
+    expect(regenerated.body.routineId).not.toBe(firstId);
+
+    // Old routine untouched: same row, same version, still a readable draft,
+    // with its original blocks intact.
+    const oldRow = await getRoutineRow(firstId);
+    expect(oldRow).toMatchObject({ version: 1, status: "draft" });
+    const oldBlocks = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM schedule_blocks WHERE routine_id = ?",
+    )
+      .bind(firstId)
+      .first<{ n: number }>();
+    expect(oldBlocks?.n).toBe(firstBlocks);
+    expect(await getRoutineRow(regenerated.body.routineId as string)).toMatchObject({
+      version: 2,
+      status: "draft",
+    });
+  });
+
+  it("regenerate with an unknown id → 404 { error }", async () => {
+    const regenerated = await post("/api/routines/no-such-routine/regenerate");
+    expect(regenerated.status).toBe(404);
+    expect(typeof regenerated.body.error).toBe("string");
+    expect(callModelMock).not.toHaveBeenCalled();
+  });
+
+  it("(e) accept → active; accepting a second routine → first becomes superseded", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(blocksJson(taskId));
+
+    const a = await post("/api/routines/generate");
+    const b = await post("/api/routines/generate");
+    const routineA = a.body.routineId as string;
+    const routineB = b.body.routineId as string;
+    expect(a.body.version).toBe(1);
+    expect(b.body.version).toBe(2);
+
+    const acceptA = await post(`/api/routines/${routineA}/accept`);
+    expect(acceptA.status).toBe(204);
+    expect((await getRoutineRow(routineA))?.status).toBe("active");
+    expect((await getRoutineRow(routineB))?.status).toBe("draft");
+
+    const acceptB = await post(`/api/routines/${routineB}/accept`);
+    expect(acceptB.status).toBe(204);
+    expect((await getRoutineRow(routineA))?.status).toBe("superseded");
+    expect((await getRoutineRow(routineB))?.status).toBe("active");
+  });
+
+  it("accept with an unknown id → 404 { error }", async () => {
+    const accepted = await post("/api/routines/no-such-routine/accept");
+    expect(accepted.status).toBe(404);
+    expect(typeof accepted.body.error).toBe("string");
+  });
+});
+
+describe("POST /api/routines/:id/blocks/:blockId/unrealistic", () => {
+  it("(f) → 202 and inserts the replan_feedback row", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(blocksJson(taskId));
+    const generated = await post("/api/routines/generate");
+    const routineId = generated.body.routineId as string;
+
+    const block = await env.DB.prepare(
+      "SELECT id FROM schedule_blocks WHERE routine_id = ? LIMIT 1",
+    )
+      .bind(routineId)
+      .first<{ id: string }>();
+    expect(block).not.toBeNull();
+
+    const feedback = await post(
+      `/api/routines/${routineId}/blocks/${block!.id}/unrealistic`,
+      { body: JSON.stringify({ reason: "Two hours of guitar in one go is unrealistic." }) },
+    );
+
+    expect(feedback.status).toBe(202);
+    expect(await countRows("replan_feedback")).toBe(1);
+    const row = await env.DB.prepare(
+      "SELECT block_id, reason FROM replan_feedback LIMIT 1",
+    ).first<{ block_id: string; reason: string }>();
+    expect(row).toMatchObject({
+      block_id: block!.id,
+      reason: "Two hours of guitar in one go is unrealistic.",
+    });
+  });
+
+  it("feeds replan_feedback reasons back into the NEXT generation prompt (spec §3 invariant)", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(blocksJson(taskId));
+    const first = await post("/api/routines/generate");
+    const routineId = first.body.routineId as string;
+    const block = await env.DB.prepare(
+      "SELECT id FROM schedule_blocks WHERE routine_id = ? LIMIT 1",
+    )
+      .bind(routineId)
+      .first<{ id: string }>();
+
+    const reason = "Evenings after 20:00 are impossible for me.";
+    const feedback = await post(
+      `/api/routines/${routineId}/blocks/${block!.id}/unrealistic`,
+      { body: JSON.stringify({ reason }) },
+    );
+    expect(feedback.status).toBe(202);
+
+    const second = await post("/api/routines/generate");
+    expect(second.status).toBe(200);
+    expect(promptOf(1)).toContain(reason);
+  });
+
+  it("invalid reason → 422, unknown routine/block → 404, missing auth → 401", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(blocksJson(taskId));
+    const generated = await post("/api/routines/generate");
+    const routineId = generated.body.routineId as string;
+    const block = await env.DB.prepare(
+      "SELECT id FROM schedule_blocks WHERE routine_id = ? LIMIT 1",
+    )
+      .bind(routineId)
+      .first<{ id: string }>();
+
+    const noReason = await post(
+      `/api/routines/${routineId}/blocks/${block!.id}/unrealistic`,
+      { body: JSON.stringify({ reason: "" }) },
+    );
+    expect(noReason.status).toBe(422);
+
+    const unknownRoutine = await post(
+      `/api/routines/no-such-routine/blocks/${block!.id}/unrealistic`,
+      { body: JSON.stringify({ reason: "too much" }) },
+    );
+    expect(unknownRoutine.status).toBe(404);
+
+    const unknownBlock = await post(
+      `/api/routines/${routineId}/blocks/no-such-block/unrealistic`,
+      { body: JSON.stringify({ reason: "too much" }) },
+    );
+    expect(unknownBlock.status).toBe(404);
+
+    const unauthenticated = await post(
+      `/api/routines/${routineId}/blocks/${block!.id}/unrealistic`,
+      {
+        body: JSON.stringify({ reason: "too much" }),
+        headers: { "content-type": "application/json" },
+      },
+    );
+    expect(unauthenticated.status).toBe(401);
+
+    // Only the prompt calls (1 initial + 0 repairs) hit the model; none of the
+    // rejected feedback calls did.
+    expect(await countRows("replan_feedback")).toBe(0);
+  });
+});

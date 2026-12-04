@@ -1,0 +1,393 @@
+import { z } from "zod";
+import type { Env } from "../env";
+import {
+  RateLimitedError,
+  callModel,
+  type ChatMessage,
+  type ModelRequest,
+} from "../ai/gateway";
+import {
+  acceptRoutine,
+  getDocsForTasks,
+  getProfileSettings,
+  getRoutine,
+  getScheduleBlock,
+  insertReplanFeedback,
+  insertRoutine,
+  insertScheduleBlocks,
+  listFixedEvents,
+  listReplanFeedback,
+  listTasks,
+  type NewScheduleBlock,
+} from "../db/queries";
+import {
+  validateRoutine,
+  type FixedEvent,
+  type UserSettings,
+} from "../validate/rules";
+import {
+  REPAIR_MESSAGE,
+  buildGenerationMessages,
+  parseModelOutput,
+  type GenerationContext,
+} from "../ai/prompts";
+import { HttpError, requireAuth, type Context, type Session } from "../middleware/auth";
+
+// Schemas ---------------------------------------------------------------------
+
+/**
+ * Body accepted by `POST /api/routines/generate` (and `…/regenerate`):
+ * optional `{ answers?: string[] }` — the user's replies to a previous
+ * `needs_questions` round (spec §4: answers feed back; at most one round).
+ * An absent body is valid.
+ */
+const generateBodySchema = z.object({
+  answers: z
+    .array(z.string().min(1).max(2_000))
+    .max(10)
+    .optional(),
+});
+
+/** Body accepted by `POST /api/routines/:id/blocks/:blockId/unrealistic`. */
+const reasonBodySchema = z.object({
+  reason: z.string().min(1).max(1_000),
+});
+
+function validationMessage(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => {
+      const path = issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+      return `${path}${issue.message}`;
+    })
+    .join("; ");
+}
+
+// Helpers ---------------------------------------------------------------------
+
+/** Reads the (optional) JSON body; absent/empty body → `{}`. */
+async function parseOptionalBody(request: Request): Promise<unknown> {
+  const text = await request.text();
+  if (text.trim() === "") return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "invalid JSON body");
+  }
+}
+
+/** Reads a required JSON body; malformed JSON is a client error, not a crash. */
+async function parseBody(request: Request): Promise<unknown> {
+  try {
+    return await request.json();
+  } catch {
+    throw new HttpError(400, "invalid JSON body");
+  }
+}
+
+/** Adapter: router-level `Request` → the minimal `Context` `requireAuth` takes. */
+function contextFor(request: Request, env: Env): Context {
+  return { req: { header: (name) => request.headers.get(name) }, env };
+}
+
+/**
+ * The ONE way this route reaches the model. `callModel` is the sanctioned
+ * chokepoint; a rate-limit rejection surfaces as a clean 429 to the client —
+ * never a retry storm — and any other upstream failure becomes a 502 instead
+ * of an unhandled crash.
+ */
+async function invokeModel(req: ModelRequest, env: Env): Promise<string> {
+  try {
+    return await callModel(req, env);
+  } catch (error) {
+    if (error instanceof RateLimitedError) throw new HttpError(429, "rate_limited");
+    throw new HttpError(502, "generation_failed");
+  }
+}
+
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+const RRULE_WEEKDAYS: Record<string, number> = {
+  SU: 0,
+  MO: 1,
+  TU: 2,
+  WE: 3,
+  TH: 4,
+  FR: 5,
+  SA: 6,
+};
+
+/**
+ * Maps `fixed_events.recur_rule` to weekday numbers (0 = Sunday … 6) for
+ * `validateRoutine` — RRULE parsing is deliberately out of scope for the
+ * rules module, so the caller does it. Bounded and deterministic: only BYDAY
+ * is read (no evaluation); a rule without a readable BYDAY is treated as
+ * recurring every day, which is the conservative choice for collision checks.
+ */
+function daysOfRecurRule(recurRule: string): number[] {
+  const match = /BYDAY=([A-Za-z,]+)/i.exec(recurRule);
+  if (match === null) return [...ALL_DAYS];
+  const days = new Set<number>();
+  for (const token of match[1].split(",")) {
+    // Strip an optional interval prefix ("2MO", "-1FR") — day granularity only.
+    const code = /^(?:-?\d+)?([A-Za-z]{2})$/.exec(token.trim())?.[1]?.toUpperCase();
+    const day = code !== undefined ? RRULE_WEEKDAYS[code] : undefined;
+    if (day !== undefined) days.add(day);
+  }
+  return days.size > 0 ? [...days] : [...ALL_DAYS];
+}
+
+function toUserSettings(settings: Record<string, unknown>): UserSettings {
+  const read = (key: string): string =>
+    typeof settings[key] === "string" ? (settings[key] as string) : "";
+  return {
+    availableHoursStart: read("availableHoursStart"),
+    availableHoursEnd: read("availableHoursEnd"),
+  };
+}
+
+function availableHoursOf(
+  settings: Record<string, unknown>,
+): { start: string; end: string } | null {
+  const window = toUserSettings(settings);
+  return window.availableHoursStart !== "" && window.availableHoursEnd !== ""
+    ? { start: window.availableHoursStart, end: window.availableHoursEnd }
+    : null;
+}
+
+// Generation flow -------------------------------------------------------------
+
+/** How many `replan_feedback` reasons are embedded in the prompt (last N). */
+const REPLAN_FEEDBACK_LIMIT = 10;
+
+interface GenerationOptions {
+  answers: string[];
+  /** Set when regenerating from an existing routine (traceability). */
+  regeneratedFrom?: string;
+}
+
+/**
+ * The centerpiece flow (spec §4): gather context → ONE sufficiency/generation
+ * prompt through the gateway → parse defensively → at most ONE repair re-call
+ * → either `needs_questions` (no routine row) or a persisted `draft` version
+ * with deterministically computed `violations`.
+ */
+async function performGeneration(
+  env: Env,
+  session: Session,
+  options: GenerationOptions,
+): Promise<Response> {
+  const tasks = await listTasks(env);
+  const documents = await getDocsForTasks(env, tasks.map((task) => task.id));
+  const fixedRows = await listFixedEvents(env);
+  const settings = await getProfileSettings(env, session.sub);
+  const feedback = await listReplanFeedback(env, REPLAN_FEEDBACK_LIMIT);
+
+  const fixedEvents: FixedEvent[] = fixedRows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    days: daysOfRecurRule(row.recurRule),
+    start: row.startTime,
+    durationMinutes: row.durationMinutes,
+    bufferBeforeMinutes: row.bufferBeforeMinutes,
+    bufferAfterMinutes: row.bufferAfterMinutes,
+  }));
+
+  const context: GenerationContext = {
+    tasks,
+    documents,
+    fixedEvents: fixedRows.map((row) => ({
+      title: row.title,
+      recurRule: row.recurRule,
+      start: row.startTime,
+      durationMinutes: row.durationMinutes,
+      bufferBeforeMinutes: row.bufferBeforeMinutes,
+      bufferAfterMinutes: row.bufferAfterMinutes,
+    })),
+    settings,
+    availableHours: availableHoursOf(settings),
+    feedback,
+    answers: options.answers,
+  };
+
+  const taskIds = new Set(tasks.map((task) => task.id));
+  const messages = buildGenerationMessages(context);
+
+  let raw = await invokeModel({ messages }, env);
+  let outcome = parseModelOutput(raw, taskIds);
+  if (outcome === null) {
+    // Exactly one bounded repair re-call, then stop — never a retry loop.
+    const repair: ChatMessage[] = [
+      ...messages,
+      { role: "user", content: REPAIR_MESSAGE },
+    ];
+    raw = await invokeModel({ messages: repair }, env);
+    outcome = parseModelOutput(raw, taskIds);
+    if (outcome === null) throw new HttpError(422, "generation_failed");
+  }
+
+  if (outcome.kind === "questions") {
+    // Sufficiency check failed → NO routine row (Task 8 brief; spec §4).
+    return Response.json({
+      routineId: null,
+      version: null,
+      status: "needs_questions",
+      questions: outcome.questions,
+      violations: [],
+    });
+  }
+
+  // Persist a DRAFT version — nothing becomes `active` without explicit Accept.
+  const routine = await insertRoutine(env, {
+    status: "draft",
+    generatedFrom: {
+      answers: options.answers,
+      taskIds: tasks.map((task) => task.id),
+      documentCount: documents.length,
+      fixedEventCount: fixedRows.length,
+      replanFeedbackCount: feedback.length,
+      ...(options.regeneratedFrom !== undefined && {
+        regeneratedFrom: options.regeneratedFrom,
+      }),
+    },
+  });
+
+  const newBlocks: NewScheduleBlock[] = outcome.blocks.map((block) => ({
+    id: crypto.randomUUID(),
+    taskId: block.taskId,
+    day: block.day,
+    start: block.start,
+    end: block.end,
+    kind: block.kind,
+  }));
+  await insertScheduleBlocks(env, routine.id, newBlocks);
+
+  // Deterministic validation (Task 9's module) — no LLM, pure.
+  const violations = validateRoutine(newBlocks, fixedEvents, tasks, toUserSettings(settings));
+
+  return Response.json({
+    routineId: routine.id,
+    version: routine.version,
+    status: "draft",
+    violations,
+  });
+}
+
+// Handlers --------------------------------------------------------------------
+
+async function generateRoutine(
+  request: Request,
+  env: Env,
+  session: Session,
+): Promise<Response> {
+  const parsed = generateBodySchema.safeParse(await parseOptionalBody(request));
+  if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+  return performGeneration(env, session, { answers: parsed.data.answers ?? [] });
+}
+
+async function regenerateRoutine(
+  request: Request,
+  env: Env,
+  session: Session,
+  routineId: string,
+): Promise<Response> {
+  // Unknown id → 404 before anything is generated.
+  const existing = await getRoutine(env, routineId);
+  if (existing === null) throw new HttpError(404, "routine not found");
+
+  const parsed = generateBodySchema.safeParse(await parseOptionalBody(request));
+  if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+
+  // New version via the normal insert path (MAX(version)+1); the old row is
+  // never mutated — it stays readable (spec §4: regenerations never destroy
+  // history).
+  return performGeneration(env, session, {
+    answers: parsed.data.answers ?? [],
+    regeneratedFrom: existing.id,
+  });
+}
+
+async function acceptVersion(env: Env, routineId: string): Promise<Response> {
+  if ((await getRoutine(env, routineId)) === null) {
+    throw new HttpError(404, "routine not found");
+  }
+  // Explicit Accept is the ONLY transition into `active`; the previously
+  // active version atomically becomes `superseded` (doubles as rollback).
+  await acceptRoutine(env, routineId);
+  return new Response(null, { status: 204 });
+}
+
+async function markUnrealistic(
+  request: Request,
+  env: Env,
+  routineId: string,
+  blockId: string,
+): Promise<Response> {
+  // Precedence: unknown routine → unknown/foreign block → invalid body.
+  if ((await getRoutine(env, routineId)) === null) {
+    throw new HttpError(404, "routine not found");
+  }
+  const block = await getScheduleBlock(env, blockId);
+  if (block === null || block.routineId !== routineId) {
+    throw new HttpError(404, "block not found");
+  }
+  const parsed = reasonBodySchema.safeParse(await parseBody(request));
+  if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+
+  // Stored now, consumed by the NEXT generation prompt (spec §3 invariant).
+  await insertReplanFeedback(env, { blockId, reason: parsed.data.reason });
+  return new Response(null, { status: 202 });
+}
+
+// Route -----------------------------------------------------------------------
+
+/** Matches `/api/routines…` so the router can hand all four endpoints over. */
+export const ROUTINES_PATH = /^\/api\/routines(\/|$)/;
+
+const GENERATE_PATH = /^\/api\/routines\/generate$/;
+const REGENERATE_PATH = /^\/api\/routines\/([^/]+)\/regenerate$/;
+const ACCEPT_PATH = /^\/api\/routines\/([^/]+)\/accept$/;
+const UNREALISTIC_PATH =
+  /^\/api\/routines\/([^/]+)\/blocks\/([^/]+)\/unrealistic$/;
+
+/**
+ * Routine generation + versioning (Task 8), all session-protected:
+ *
+ * - `POST /api/routines/generate`
+ *   → `200 { routineId, version, status: 'draft', violations }` or
+ *   `200 { routineId: null, version: null, status: 'needs_questions',
+ *          questions, violations: [] }`
+ *   (422 `generation_failed` after the single bounded repair, 429
+ *   `rate_limited`, 502 `generation_failed` on upstream failure).
+ * - `POST /api/routines/:id/regenerate` → same shape; new version = MAX+1,
+ *   old routine row untouched (404 unknown id).
+ * - `POST /api/routines/:id/accept` → `204`; version becomes `active`, any
+ *   previous `active` version atomically becomes `superseded` (404 unknown id).
+ * - `POST /api/routines/:id/blocks/:blockId/unrealistic` `{ reason }` → `202`
+ *   (404 unknown routine/block, 422 invalid reason) — inserts the
+ *   `replan_feedback` row consumed by the next generation.
+ *
+ * Day numbers are 0 = Sunday … 6 = Saturday (validate/rules.ts constants).
+ * `HttpError`s thrown here are mapped to JSON `{ error }` bodies by the
+ * router in `src/index.ts`.
+ */
+export async function handleRoutines(request: Request, env: Env): Promise<Response> {
+  const session = await requireAuth(contextFor(request, env));
+
+  const { pathname } = new URL(request.url);
+  if (request.method === "POST") {
+    if (GENERATE_PATH.test(pathname)) return generateRoutine(request, env, session);
+
+    const regenerateId = REGENERATE_PATH.exec(pathname)?.[1];
+    if (regenerateId !== undefined) {
+      return regenerateRoutine(request, env, session, regenerateId);
+    }
+
+    const acceptId = ACCEPT_PATH.exec(pathname)?.[1];
+    if (acceptId !== undefined) return acceptVersion(env, acceptId);
+
+    const unrealistic = UNREALISTIC_PATH.exec(pathname);
+    if (unrealistic !== null) {
+      return markUnrealistic(request, env, unrealistic[1], unrealistic[2]);
+    }
+  }
+  throw new HttpError(404, "not found");
+}

@@ -2,6 +2,7 @@ import type { Env } from "./env";
 import { HttpError } from "./middleware/auth";
 import { handleAuthSession } from "./routes/auth";
 import { handleDocuments, DOCUMENTS_PATH } from "./routes/documents";
+import { handleRoutines, ROUTINES_PATH } from "./routes/routines";
 import { handleTasks } from "./routes/tasks";
 import { handleSummarizeBatch } from "./queue/summarize";
 
@@ -63,6 +64,9 @@ export default {
       } else if (DOCUMENTS_PATH.test(url.pathname)) {
         // More specific than the tasks catch-all below (…/:id/documents).
         response = await handleDocuments(request, env);
+      } else if (ROUTINES_PATH.test(url.pathname)) {
+        // Generation / regenerate / accept / unrealistic feedback.
+        response = await handleRoutines(request, env);
       } else if (
         url.pathname === "/api/tasks" ||
         url.pathname.startsWith("/api/tasks/")
