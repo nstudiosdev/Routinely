@@ -18,7 +18,7 @@ describe("CORS", () => {
       "Authorization, Content-Type",
     );
     expect(response.headers.get("access-control-allow-methods")).toBe(
-      "GET,POST,PATCH,DELETE,OPTIONS",
+      "GET,POST,PUT,PATCH,DELETE,OPTIONS",
     );
   });
 

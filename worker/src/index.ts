@@ -3,6 +3,7 @@ import { HttpError } from "./middleware/auth";
 import { handleAuthSession } from "./routes/auth";
 import { handleDocuments, DOCUMENTS_PATH } from "./routes/documents";
 import { handleRoutines, ROUTINES_PATH } from "./routes/routines";
+import { handleSettings } from "./routes/settings";
 import { handleTasks } from "./routes/tasks";
 import { handleSummarizeBatch } from "./queue/summarize";
 
@@ -21,7 +22,7 @@ function isAllowedOrigin(origin: string): boolean {
 function corsHeaders(request: Request): Headers {
   const headers = new Headers({
     "Access-Control-Allow-Headers": "Authorization, Content-Type",
-    "Access-Control-Allow-Methods": "GET,POST,PATCH,DELETE,OPTIONS",
+    "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
   });
   const origin = request.headers.get("Origin");
   if (origin !== null && isAllowedOrigin(origin)) {
@@ -67,6 +68,9 @@ export default {
       } else if (ROUTINES_PATH.test(url.pathname)) {
         // Generation / regenerate / accept / unrealistic feedback.
         response = await handleRoutines(request, env);
+      } else if (url.pathname === "/api/settings") {
+        // Available-hours window (GET / PUT) — Task 11.
+        response = await handleSettings(request, env);
       } else if (
         url.pathname === "/api/tasks" ||
         url.pathname.startsWith("/api/tasks/")

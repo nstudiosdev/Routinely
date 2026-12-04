@@ -14,12 +14,20 @@ class TasksScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.onSessionExpired,
+    this.onOpenRoutine,
+    this.onOpenSettings,
   });
 
   final TaskRepository repository;
 
   /// Bounces the app back to sign-in when the worker rejects the session.
   final VoidCallback? onSessionExpired;
+
+  /// Opens the routine review surface (Task 11 owns the shell's navigation).
+  final VoidCallback? onOpenRoutine;
+
+  /// Opens the settings surface (available-hours window).
+  final VoidCallback? onOpenSettings;
 
   @override
   State<TasksScreen> createState() => _TasksScreenState();
@@ -100,7 +108,25 @@ class _TasksScreenState extends State<TasksScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      appBar: AppBar(title: const Text('Tasks')),
+      appBar: AppBar(
+        title: const Text('Tasks'),
+        // Entry points appear only when the shell wires them (null = hidden,
+        // so screens constructed without navigation stay unchanged).
+        actions: [
+          if (widget.onOpenRoutine != null)
+            IconButton(
+              onPressed: widget.onOpenRoutine,
+              tooltip: 'Routine',
+              icon: const Icon(Icons.calendar_month_rounded),
+            ),
+          if (widget.onOpenSettings != null)
+            IconButton(
+              onPressed: widget.onOpenSettings,
+              tooltip: 'Settings',
+              icon: const Icon(Icons.settings_rounded),
+            ),
+        ],
+      ),
       body: SafeArea(child: _buildBody()),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _openEditor(),

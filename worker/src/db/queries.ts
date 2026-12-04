@@ -409,6 +409,28 @@ export async function getProfileSettings(
   }
 }
 
+/**
+ * Merges `settings` into `profiles.settings` for the signed-in user (Task
+ * 11's `PUT /api/settings`): a missing row is inserted; on an existing row
+ * only the provided keys are replaced — unrelated keys (future stated
+ * restrictions) survive. Read-merge-write is not transactional; Phase A is a
+ * single user editing their own window, so last write wins.
+ */
+export async function setProfileSettings(
+  env: Env,
+  googleSub: string,
+  settings: Record<string, unknown>,
+): Promise<void> {
+  const existing = await getProfileSettings(env, googleSub);
+  await env.DB.prepare(
+    `INSERT INTO profiles (id, google_sub, settings)
+     VALUES (?, ?, ?)
+     ON CONFLICT(google_sub) DO UPDATE SET settings = excluded.settings`,
+  )
+    .bind(crypto.randomUUID(), googleSub, JSON.stringify({ ...existing, ...settings }))
+    .run();
+}
+
 // Task documents -------------------------------------------------------------
 
 /**
