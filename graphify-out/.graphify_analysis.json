@@ -1,80 +1,9 @@
 {
   "communities": {
     "0": [
-      "worker_src_ai_prompts_generationcontext",
-      "worker_src_db_queries",
-      "worker_src_db_queries_acceptroutine",
-      "worker_src_db_queries_docfact",
-      "worker_src_db_queries_docfactrow",
-      "worker_src_db_queries_documentrecord",
-      "worker_src_db_queries_documentstate",
-      "worker_src_db_queries_documentstaterow",
-      "worker_src_db_queries_fixedeventrecord",
-      "worker_src_db_queries_getdocsfortasks",
-      "worker_src_db_queries_getprofilesettings",
-      "worker_src_db_queries_getroutine",
-      "worker_src_db_queries_getscheduleblock",
-      "worker_src_db_queries_insertreplanfeedback",
-      "worker_src_db_queries_insertroutine",
-      "worker_src_db_queries_insertscheduleblocks",
-      "worker_src_db_queries_listfixedevents",
-      "worker_src_db_queries_listreplanfeedback",
-      "worker_src_db_queries_listtasks",
-      "worker_src_db_queries_newroutine",
-      "worker_src_db_queries_newscheduleblock",
-      "worker_src_db_queries_pendingdocument",
-      "worker_src_db_queries_routine",
-      "worker_src_db_queries_routinerow",
-      "worker_src_db_queries_routinestatus",
-      "worker_src_db_queries_setroutinestatus",
-      "worker_src_db_queries_task",
-      "worker_src_db_queries_task_patch_columns",
-      "worker_src_db_queries_taskdocument",
-      "worker_src_db_queries_taskdocumentrow",
-      "worker_src_db_queries_taskdraft",
-      "worker_src_db_queries_taskrow",
-      "worker_src_db_queries_tasksource",
-      "worker_src_db_queries_tasktype",
-      "worker_src_db_queries_toroutine",
-      "worker_src_db_queries_totask",
-      "worker_src_db_queries_verificationmode",
-      "worker_src_middleware_auth_httperror",
-      "worker_src_middleware_auth_httperror_constructor",
-      "worker_src_middleware_auth_session",
-      "worker_src_routes_routines",
-      "worker_src_routes_routines_acceptversion",
-      "worker_src_routes_routines_all_days",
-      "worker_src_routes_routines_availablehoursof",
-      "worker_src_routes_routines_contextfor",
-      "worker_src_routes_routines_daysofrecurrule",
-      "worker_src_routes_routines_generatebodyschema",
-      "worker_src_routes_routines_generateroutine",
-      "worker_src_routes_routines_generationoptions",
-      "worker_src_routes_routines_handleroutines",
-      "worker_src_routes_routines_invokemodel",
-      "worker_src_routes_routines_markunrealistic",
-      "worker_src_routes_routines_parsebody",
-      "worker_src_routes_routines_parseoptionalbody",
-      "worker_src_routes_routines_performgeneration",
-      "worker_src_routes_routines_reasonbodyschema",
-      "worker_src_routes_routines_regenerateroutine",
-      "worker_src_routes_routines_rrule_weekdays",
-      "worker_src_routes_routines_tousersettings",
-      "worker_src_routes_routines_tousersettings_read_d2f6c8ff7fe8",
-      "worker_src_routes_routines_validationmessage",
-      "worker_test_tasks_db_test",
-      "worker_test_tasks_db_test_dbenv",
-      "worker_test_tasks_db_test_draft",
-      "worker_test_tasks_db_test_testenv"
-    ],
-    "1": [
       "ref_jose",
-      "worker_src_db_queries_deletetask",
-      "worker_src_db_queries_gettask",
       "worker_src_db_queries_insertpendingdocument",
-      "worker_src_db_queries_inserttask",
       "worker_src_db_queries_listdocumentsfortask",
-      "worker_src_db_queries_patchtask",
       "worker_src_env",
       "worker_src_env_env",
       "worker_src_index",
@@ -90,7 +19,7 @@
       "worker_src_middleware_auth_googleprofile",
       "worker_src_middleware_auth_header",
       "worker_src_middleware_auth_issuesession",
-      "worker_src_middleware_auth_requireauth",
+      "worker_src_middleware_auth_session",
       "worker_src_middleware_auth_verifygoogleidtoken",
       "worker_src_queue_summarize_handlesummarizebatch",
       "worker_src_routes_auth",
@@ -106,17 +35,6 @@
       "worker_src_routes_documents_parsebody",
       "worker_src_routes_documents_validationmessage",
       "worker_src_routes_routines_routines_path",
-      "worker_src_routes_tasks",
-      "worker_src_routes_tasks_contextfor",
-      "worker_src_routes_tasks_createbodyschema",
-      "worker_src_routes_tasks_createtask",
-      "worker_src_routes_tasks_handletasks",
-      "worker_src_routes_tasks_parsebody",
-      "worker_src_routes_tasks_patchbodyschema",
-      "worker_src_routes_tasks_tasksourceschema",
-      "worker_src_routes_tasks_tasktypeschema",
-      "worker_src_routes_tasks_updatetask",
-      "worker_src_routes_tasks_validationmessage",
       "worker_test_auth_test",
       "worker_test_auth_test_authcontext",
       "worker_test_auth_test_env",
@@ -131,23 +49,22 @@
       "worker_test_tasks_routes_test_testenv",
       "worker_test_tasks_routes_test_url"
     ],
-    "2": [
-      "worker_src_ai_prompts",
-      "worker_src_ai_prompts_blockschema",
-      "worker_src_ai_prompts_buildgenerationmessages",
-      "worker_src_ai_prompts_buildusermessage",
-      "worker_src_ai_prompts_day_help",
-      "worker_src_ai_prompts_fencesafe",
-      "worker_src_ai_prompts_generationoutcome",
-      "worker_src_ai_prompts_hhmmschema",
-      "worker_src_ai_prompts_modelblock",
-      "worker_src_ai_prompts_parsemodeloutput",
-      "worker_src_ai_prompts_promptfixedevent",
-      "worker_src_ai_prompts_questionsschema",
-      "worker_src_ai_prompts_repair_message",
-      "worker_src_ai_prompts_routinedraft",
-      "worker_src_ai_prompts_routinedraftschema",
-      "worker_src_routes_routines_rrule_weekday_codes",
+    "1": [
+      "worker_src_validate_fixer",
+      "worker_src_validate_fixer_applypatch",
+      "worker_src_validate_fixer_blockidschema",
+      "worker_src_validate_fixer_buildfixmessages",
+      "worker_src_validate_fixer_day_help",
+      "worker_src_validate_fixer_fencesafe",
+      "worker_src_validate_fixer_fixloopresult",
+      "worker_src_validate_fixer_hhmmschema",
+      "worker_src_validate_fixer_max_fix_iterations",
+      "worker_src_validate_fixer_move",
+      "worker_src_validate_fixer_moveschema",
+      "worker_src_validate_fixer_parsepatch",
+      "worker_src_validate_fixer_patch",
+      "worker_src_validate_fixer_patchschema",
+      "worker_src_validate_fixer_runvalidationloop",
       "worker_src_validate_rules",
       "worker_src_validate_rules_day_of_week_labels",
       "worker_src_validate_rules_eventspanminutes",
@@ -162,26 +79,22 @@
       "worker_src_validate_rules_violation",
       "worker_src_validate_rules_violationrule",
       "worker_src_validate_rules_weekdayofdeadline",
-      "worker_test_generate_test",
-      "worker_test_generate_test_blocksjson",
-      "worker_test_generate_test_callmodelmock",
-      "worker_test_generate_test_countrows",
-      "worker_test_generate_test_createtask",
-      "worker_test_generate_test_env",
-      "worker_test_generate_test_getroutinerow",
-      "worker_test_generate_test_jsonheaders",
-      "worker_test_generate_test_post",
-      "worker_test_generate_test_postresult",
-      "worker_test_generate_test_promptof",
-      "worker_test_generate_test_routinerow",
-      "worker_test_generate_test_testenv",
-      "worker_test_generate_test_url",
+      "worker_test_fixer_test",
+      "worker_test_fixer_test_block",
+      "worker_test_fixer_test_callmodelmock",
+      "worker_test_fixer_test_env",
+      "worker_test_fixer_test_fixed",
+      "worker_test_fixer_test_overlappingblocks",
+      "worker_test_fixer_test_settings",
+      "worker_test_fixer_test_task",
+      "worker_test_fixer_test_task_5cc9c60e9b39",
+      "worker_test_fixer_test_tight_settings",
       "worker_test_rules_test",
       "worker_test_rules_test_block",
       "worker_test_rules_test_settings",
       "worker_test_rules_test_task"
     ],
-    "3": [
+    "2": [
       "app_lib_features_tasks_task_editor",
       "app_lib_features_tasks_task_editor_acceptance",
       "app_lib_features_tasks_task_editor_build",
@@ -225,7 +138,7 @@
       "formstate",
       "texteditingcontroller"
     ],
-    "4": [
+    "3": [
       "app_lib_features_tasks_attach_document_sheet",
       "app_lib_features_tasks_attach_document_sheet_actionerror",
       "app_lib_features_tasks_attach_document_sheet_actionlabel",
@@ -268,7 +181,7 @@
       "package_file_picker_file_picker_dart",
       "taskdocument"
     ],
-    "5": [
+    "4": [
       "ref_cloudflare_test",
       "ref_cloudflare_vitest_plugin",
       "ref_cloudflare_workers_types",
@@ -311,7 +224,7 @@
       "worker_test_summarize_test_waitforrow",
       "worker_vitest_config"
     ],
-    "6": [
+    "5": [
       "app_lib_core_theme",
       "app_lib_core_theme_accent",
       "app_lib_core_theme_accentstrong",
@@ -350,6 +263,45 @@
       "app_lib_core_theme_xl",
       "app_lib_core_theme_xs",
       "app_lib_core_theme_xxl"
+    ],
+    "6": [
+      "worker_src_ai_gateway",
+      "worker_src_ai_gateway_buckets",
+      "worker_src_ai_gateway_callmodel",
+      "worker_src_ai_gateway_chatmessage",
+      "worker_src_ai_gateway_modelrequest",
+      "worker_src_ai_gateway_ratelimitederror",
+      "worker_src_ai_gateway_takepermit",
+      "worker_src_db_queries_getdocument",
+      "worker_src_db_queries_insertdocumentfact",
+      "worker_src_db_queries_markdocumentfailed",
+      "worker_src_db_queries_recorddocumentattempt",
+      "worker_src_queue_summarize",
+      "worker_src_queue_summarize_extractjson",
+      "worker_src_queue_summarize_factsschema",
+      "worker_src_queue_summarize_modeloutputschema",
+      "worker_src_queue_summarize_outcome",
+      "worker_src_queue_summarize_queuemessageschema",
+      "worker_src_queue_summarize_summarizeone",
+      "worker_src_routes_routines_rrule_weekday_codes",
+      "worker_test_gateway_test",
+      "worker_test_gateway_test_base_time",
+      "worker_test_gateway_test_env",
+      "worker_test_gateway_test_okresponse",
+      "worker_test_generate_test",
+      "worker_test_generate_test_blocksjson",
+      "worker_test_generate_test_callmodelmock",
+      "worker_test_generate_test_countrows",
+      "worker_test_generate_test_createtask",
+      "worker_test_generate_test_env",
+      "worker_test_generate_test_getroutinerow",
+      "worker_test_generate_test_jsonheaders",
+      "worker_test_generate_test_post",
+      "worker_test_generate_test_postresult",
+      "worker_test_generate_test_promptof",
+      "worker_test_generate_test_routinerow",
+      "worker_test_generate_test_testenv",
+      "worker_test_generate_test_url"
     ],
     "7": [
       "app_lib_features_tasks_tasks_screen",
@@ -564,6 +516,31 @@
       "app_pubspec_version"
     ],
     "14": [
+      "worker_src_db_queries_acceptroutine",
+      "worker_src_db_queries_getroutine",
+      "worker_src_db_queries_getscheduleblock",
+      "worker_src_db_queries_insertreplanfeedback",
+      "worker_src_middleware_auth_httperror",
+      "worker_src_middleware_auth_httperror_constructor",
+      "worker_src_middleware_auth_requireauth",
+      "worker_src_routes_routines",
+      "worker_src_routes_routines_acceptversion",
+      "worker_src_routes_routines_all_days",
+      "worker_src_routes_routines_contextfor",
+      "worker_src_routes_routines_generatebodyschema",
+      "worker_src_routes_routines_generateroutine",
+      "worker_src_routes_routines_generationoptions",
+      "worker_src_routes_routines_handleroutines",
+      "worker_src_routes_routines_invokemodel",
+      "worker_src_routes_routines_markunrealistic",
+      "worker_src_routes_routines_parsebody",
+      "worker_src_routes_routines_parseoptionalbody",
+      "worker_src_routes_routines_reasonbodyschema",
+      "worker_src_routes_routines_regenerateroutine",
+      "worker_src_routes_routines_rrule_weekdays",
+      "worker_src_routes_routines_validationmessage"
+    ],
+    "15": [
       "app_lib_core_api_client",
       "app_lib_core_api_client_apiexception",
       "app_lib_core_api_client_baseurl",
@@ -587,31 +564,65 @@
       "session_store_dart",
       "t"
     ],
-    "15": [
-      "worker_src_ai_gateway",
-      "worker_src_ai_gateway_buckets",
-      "worker_src_ai_gateway_callmodel",
-      "worker_src_ai_gateway_chatmessage",
-      "worker_src_ai_gateway_modelrequest",
-      "worker_src_ai_gateway_ratelimitederror",
-      "worker_src_ai_gateway_takepermit",
-      "worker_src_db_queries_getdocument",
-      "worker_src_db_queries_insertdocumentfact",
-      "worker_src_db_queries_markdocumentfailed",
-      "worker_src_db_queries_recorddocumentattempt",
-      "worker_src_queue_summarize",
-      "worker_src_queue_summarize_extractjson",
-      "worker_src_queue_summarize_factsschema",
-      "worker_src_queue_summarize_modeloutputschema",
-      "worker_src_queue_summarize_outcome",
-      "worker_src_queue_summarize_queuemessageschema",
-      "worker_src_queue_summarize_summarizeone",
-      "worker_test_gateway_test",
-      "worker_test_gateway_test_base_time",
-      "worker_test_gateway_test_env",
-      "worker_test_gateway_test_okresponse"
-    ],
     "16": [
+      "worker_src_db_queries",
+      "worker_src_db_queries_docfactrow",
+      "worker_src_db_queries_documentrecord",
+      "worker_src_db_queries_documentstate",
+      "worker_src_db_queries_documentstaterow",
+      "worker_src_db_queries_fixedeventrecord",
+      "worker_src_db_queries_newroutine",
+      "worker_src_db_queries_newscheduleblock",
+      "worker_src_db_queries_pendingdocument",
+      "worker_src_db_queries_routine",
+      "worker_src_db_queries_routinerow",
+      "worker_src_db_queries_routinestatus",
+      "worker_src_db_queries_task_patch_columns",
+      "worker_src_db_queries_taskdocument",
+      "worker_src_db_queries_taskdocumentrow",
+      "worker_src_db_queries_taskrow",
+      "worker_src_db_queries_tasksource",
+      "worker_src_db_queries_tasktype",
+      "worker_src_db_queries_toroutine",
+      "worker_src_db_queries_verificationmode"
+    ],
+    "17": [
+      "worker_src_db_queries_deletetask",
+      "worker_src_db_queries_gettask",
+      "worker_src_db_queries_inserttask",
+      "worker_src_db_queries_listtasks",
+      "worker_src_db_queries_patchtask",
+      "worker_src_db_queries_totask",
+      "worker_src_routes_tasks",
+      "worker_src_routes_tasks_contextfor",
+      "worker_src_routes_tasks_createbodyschema",
+      "worker_src_routes_tasks_createtask",
+      "worker_src_routes_tasks_handletasks",
+      "worker_src_routes_tasks_parsebody",
+      "worker_src_routes_tasks_patchbodyschema",
+      "worker_src_routes_tasks_tasksourceschema",
+      "worker_src_routes_tasks_tasktypeschema",
+      "worker_src_routes_tasks_updatetask",
+      "worker_src_routes_tasks_validationmessage"
+    ],
+    "18": [
+      "worker_src_ai_prompts",
+      "worker_src_ai_prompts_blockschema",
+      "worker_src_ai_prompts_buildgenerationmessages",
+      "worker_src_ai_prompts_buildusermessage",
+      "worker_src_ai_prompts_day_help",
+      "worker_src_ai_prompts_fencesafe",
+      "worker_src_ai_prompts_generationoutcome",
+      "worker_src_ai_prompts_hhmmschema",
+      "worker_src_ai_prompts_modelblock",
+      "worker_src_ai_prompts_parsemodeloutput",
+      "worker_src_ai_prompts_promptfixedevent",
+      "worker_src_ai_prompts_questionsschema",
+      "worker_src_ai_prompts_repair_message",
+      "worker_src_ai_prompts_routinedraft",
+      "worker_src_ai_prompts_routinedraftschema"
+    ],
+    "19": [
       "app_test_api_client_test",
       "app_test_api_client_test_clientwith",
       "app_test_api_client_test_main",
@@ -626,7 +637,7 @@
       "package_app_data_task_repository_dart",
       "package_http_testing_dart"
     ],
-    "17": [
+    "20": [
       "app_lib_core_api_client_apiclient",
       "app_lib_main",
       "app_lib_main_apiclient",
@@ -640,7 +651,7 @@
       "core_theme_dart",
       "features_auth_login_screen_dart"
     ],
-    "18": [
+    "21": [
       "app_test_login_screen_test",
       "app_test_login_screen_test_main",
       "app_test_login_screen_test_pumplogin",
@@ -653,7 +664,7 @@
       "package_flutter_test_flutter_test_dart",
       "package_material_ui_material_ui_dart"
     ],
-    "19": [
+    "22": [
       "app_web_manifest",
       "app_web_manifest_background_color",
       "app_web_manifest_description",
@@ -666,7 +677,20 @@
       "app_web_manifest_start_url",
       "app_web_manifest_theme_color"
     ],
-    "20": [
+    "23": [
+      "worker_src_ai_prompts_generationcontext",
+      "worker_src_db_queries_docfact",
+      "worker_src_db_queries_getdocsfortasks",
+      "worker_src_db_queries_insertroutine",
+      "worker_src_db_queries_setroutinestatus",
+      "worker_src_db_queries_task",
+      "worker_src_db_queries_taskdraft",
+      "worker_test_tasks_db_test",
+      "worker_test_tasks_db_test_dbenv",
+      "worker_test_tasks_db_test_draft",
+      "worker_test_tasks_db_test_testenv"
+    ],
+    "24": [
       "app_lib_features_auth_login_screen_errorbanner",
       "app_lib_features_auth_login_screen_googleglogo",
       "app_lib_features_tasks_attach_document_sheet_documentchip",
@@ -678,7 +702,7 @@
       "app_lib_main_tasksplaceholder",
       "statelesswidget"
     ],
-    "21": [
+    "25": [
       "app_lib_features_auth_login_screen_googlesigninbutton",
       "app_lib_features_auth_login_screen_googlesigninbuttonstate",
       "app_lib_features_auth_login_screen_loginscreen",
@@ -690,7 +714,18 @@
       "state",
       "statefulwidget"
     ],
-    "22": [
+    "26": [
+      "worker_src_db_queries_getprofilesettings",
+      "worker_src_db_queries_insertscheduleblocks",
+      "worker_src_db_queries_listfixedevents",
+      "worker_src_db_queries_listreplanfeedback",
+      "worker_src_routes_routines_availablehoursof",
+      "worker_src_routes_routines_daysofrecurrule",
+      "worker_src_routes_routines_performgeneration",
+      "worker_src_routes_routines_tousersettings",
+      "worker_src_routes_routines_tousersettings_read_d2f6c8ff7fe8"
+    ],
+    "27": [
       "app_lib_core_session_store",
       "app_lib_core_session_store_clear",
       "app_lib_core_session_store_read",
@@ -700,7 +735,7 @@
       "package_shared_preferences_shared_preferences_dart",
       "static_const"
     ],
-    "23": [
+    "28": [
       "app_test_document_uploader_test",
       "app_test_document_uploader_test_main",
       "app_test_document_uploader_test_store",
@@ -709,7 +744,7 @@
       "package_app_data_document_uploader_dart",
       "package_http_http_dart"
     ],
-    "24": [
+    "29": [
       "app_analysis_options",
       "app_analysis_options_analyzer",
       "app_analysis_options_analyzer_exclude",
@@ -719,13 +754,13 @@
     ]
   },
   "cohesion": {
-    "0": 0.0625,
-    "1": 0.06874669487043893,
-    "2": 0.061170212765957445,
+    "0": 0.08233117483811286,
+    "1": 0.08084163898117387,
+    "2": 0.04878048780487805,
     "3": 0.04878048780487805,
-    "4": 0.04878048780487805,
-    "5": 0.06463414634146342,
-    "6": 0.05263157894736842,
+    "4": 0.06463414634146342,
+    "5": 0.05263157894736842,
+    "6": 0.08108108108108109,
     "7": 0.058823529411764705,
     "8": 0.058823529411764705,
     "9": 0.0625,
@@ -733,17 +768,22 @@
     "11": 0.08,
     "12": 0.08695652173913043,
     "13": 0.08695652173913043,
-    "14": 0.09956709956709957,
-    "15": 0.1471861471861472,
-    "16": 0.1794871794871795,
-    "17": 0.16666666666666666,
-    "18": 0.18181818181818182,
-    "19": 0.18181818181818182,
-    "20": 0.2,
-    "21": 0.26666666666666666,
-    "22": 0.25,
-    "23": 0.2857142857142857,
-    "24": 0.3333333333333333
+    "14": 0.19367588932806323,
+    "15": 0.09956709956709957,
+    "16": 0.10526315789473684,
+    "17": 0.22058823529411764,
+    "18": 0.1619047619047619,
+    "19": 0.1794871794871795,
+    "20": 0.16666666666666666,
+    "21": 0.18181818181818182,
+    "22": 0.18181818181818182,
+    "23": 0.21818181818181817,
+    "24": 0.2,
+    "25": 0.26666666666666666,
+    "26": 0.25,
+    "27": 0.25,
+    "28": 0.2857142857142857,
+    "29": 0.3333333333333333
   },
   "gods": [
     {
@@ -754,7 +794,7 @@
     {
       "id": "worker_src_env_env",
       "label": "Env",
-      "degree": 18
+      "degree": 20
     },
     {
       "id": "worker_src_routes_routines_performgeneration",
@@ -764,11 +804,16 @@
     {
       "id": "ref_vitest",
       "label": "vitest",
-      "degree": 13
+      "degree": 14
     },
     {
       "id": "worker_src_ai_gateway_callmodel",
       "label": "callModel()",
+      "degree": 13
+    },
+    {
+      "id": "worker_src_db_queries_task",
+      "label": "Task",
       "degree": 10
     },
     {
@@ -782,18 +827,13 @@
       "degree": 10
     },
     {
+      "id": "worker_src_validate_rules_validateroutine",
+      "label": "validateRoutine()",
+      "degree": 10
+    },
+    {
       "id": "app_pubspec_dependencies",
       "label": "dependencies",
-      "degree": 9
-    },
-    {
-      "id": "worker_src_db_queries_gettask",
-      "label": "getTask()",
-      "degree": 9
-    },
-    {
-      "id": "worker_src_middleware_auth_requireauth",
-      "label": "requireAuth()",
       "degree": 9
     }
   ],
@@ -832,11 +872,11 @@
       "why": "bridges separate communities"
     },
     {
-      "source": "performGeneration()",
-      "target": "parseModelOutput()",
+      "source": "runValidationLoop()",
+      "target": "callModel()",
       "source_files": [
-        "worker/src/routes/routines.ts",
-        "worker/src/ai/prompts.ts"
+        "worker/src/validate/fixer.ts",
+        "worker/src/ai/gateway.ts"
       ],
       "confidence": "EXTRACTED",
       "relation": "calls",
@@ -844,7 +884,7 @@
     },
     {
       "source": "performGeneration()",
-      "target": "buildGenerationMessages()",
+      "target": "parseModelOutput()",
       "source_files": [
         "worker/src/routes/routines.ts",
         "worker/src/ai/prompts.ts"
