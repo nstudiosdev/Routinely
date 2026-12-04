@@ -27,6 +27,14 @@ const SETTINGS: UserSettings = {
   availableHoursEnd: "23:00", // 16h = 960 minutes
 };
 
+// 30-minute window: a lone 60-minute block violates `capacity` on its own, so
+// the loop RUNS for a single otherwise-valid block — the exact setup in which
+// a corrupting move could previously converge and be reported as clean.
+const TIGHT_SETTINGS: UserSettings = {
+  availableHoursStart: "07:00",
+  availableHoursEnd: "07:30",
+};
+
 function block(
   id: string,
   day: number,
@@ -85,7 +93,9 @@ describe("runValidationLoop — bounded fixer loop (spec §6)", () => {
       JSON.stringify({ moves: [{ blockId: "b2", start: "12:00", end: "14:00" }] }),
     );
 
-    const result = await runValidationLoop(overlappingBlocks(), FIXED, [TASK], SETTINGS, env);
+    const input = overlappingBlocks();
+    const before = input.map((b) => ({ ...b }));
+    const result = await runValidationLoop(input, FIXED, [TASK], SETTINGS, env);
 
     expect(result.iterations).toBe(1);
     expect(result.residual).toEqual([]);
@@ -93,6 +103,8 @@ describe("runValidationLoop — bounded fixer loop (spec §6)", () => {
       ["b1", "09:00", "11:00"],
       ["b2", "12:00", "14:00"],
     ]);
+    // applyPatch really ran here — the caller's array/objects stay untouched.
+    expect(input).toEqual(before);
     expect(callModelMock).toHaveBeenCalledTimes(1);
 
     // The repair prompt carries the current blocks and the violations.
@@ -132,11 +144,15 @@ describe("runValidationLoop — bounded fixer loop (spec §6)", () => {
   it("a converging patch via drops → iterations: 1, residual: [], exactly 1 callModel", async () => {
     callModelMock.mockResolvedValue(JSON.stringify({ drops: ["b2"] }));
 
-    const result = await runValidationLoop(overlappingBlocks(), FIXED, [TASK], SETTINGS, env);
+    const input = overlappingBlocks();
+    const before = input.map((b) => ({ ...b }));
+    const result = await runValidationLoop(input, FIXED, [TASK], SETTINGS, env);
 
     expect(result.iterations).toBe(1);
     expect(result.residual).toEqual([]);
     expect(result.blocks.map((b) => b.id)).toEqual(["b1"]);
+    // applyPatch ran (a block was dropped) — input still untouched.
+    expect(input).toEqual(before);
     expect(callModelMock).toHaveBeenCalledTimes(1);
   });
 
@@ -158,13 +174,17 @@ describe("runValidationLoop — bounded fixer loop (spec §6)", () => {
   it("an unparseable patch is a no-op — the loop still stops at the cap", async () => {
     callModelMock.mockResolvedValue("not JSON at all");
 
-    const result = await runValidationLoop(overlappingBlocks(), FIXED, [TASK], SETTINGS, env);
+    // Input reference + snapshot captured up front: structural equality with a
+    // fresh fixture would not catch in-place mutation (review Minor #1).
+    const input = overlappingBlocks();
+    const before = input.map((b) => ({ ...b }));
+    const result = await runValidationLoop(input, FIXED, [TASK], SETTINGS, env);
 
     expect(callModelMock).toHaveBeenCalledTimes(3);
     expect(result.iterations).toBe(3);
     expect(result.residual.length).toBeGreaterThan(0);
-    // Input never mutated: blocks are exactly what went in.
-    expect(result.blocks).toEqual(overlappingBlocks());
+    expect(input).toEqual(before);
+    expect(result.blocks).toEqual(before);
   });
 
   it("patch fields outside the shared bounds (day 7) are rejected as untrusted data", async () => {
@@ -199,5 +219,59 @@ describe("runValidationLoop — bounded fixer loop (spec §6)", () => {
     expect(result.residual.length).toBeGreaterThan(0);
     // The valid move was NOT partially applied.
     expect(result.blocks.map((b) => b.start)).toEqual(["09:00", "10:00"]);
+  });
+
+  // Review Important #2: a partial move could previously invert the block
+  // (e.g. lone 09:00–10:00 + start-only → 22:00–10:00); validateRoutine clamps
+  // such spans, so the loop converged and returned corrupt data as "clean"
+  // (spec §6: never silently accepted). The move must be rejected instead.
+  it("moves that would invert or zero-width a block are rejected — never returned as clean", async () => {
+    // Each reply WOULD corrupt b1 if applied: start-only → 22:00–10:00,
+    // end-only → 09:00–08:00, equal bounds → 10:00–10:00 (zero-width).
+    const corruptingMoves = [
+      { blockId: "b1", start: "22:00" },
+      { blockId: "b1", end: "08:00" },
+      { blockId: "b1", start: "10:00" },
+    ];
+
+    for (const move of corruptingMoves) {
+      callModelMock.mockReset();
+      callModelMock.mockResolvedValue(JSON.stringify({ moves: [move] }));
+
+      const input = [block("b1", 1, "09:00", "10:00")];
+      const before = input.map((b) => ({ ...b }));
+      const result = await runValidationLoop(input, FIXED, [TASK], TIGHT_SETTINGS, env);
+
+      // A rejected patch is a no-op iteration — the loop still stops at the
+      // cap when the model keeps sending bad moves (exactly-3 semantics).
+      expect(callModelMock).toHaveBeenCalledTimes(3);
+      expect(result.iterations).toBe(3);
+      // NOT converged as clean: the original violation is still surfaced…
+      expect(result.residual.map((v) => v.rule)).toEqual(["capacity"]);
+      // …and the block was never inverted or zero-width.
+      expect(result.blocks).toEqual(before);
+      expect(input).toEqual(before);
+    }
+  });
+
+  it("a start-only move that keeps start < end still applies — only corrupting moves are rejected", async () => {
+    // Same tight-window setup (initial capacity violation), but this partial
+    // move is legitimate: 09:00–10:00 → 09:30–10:00, still 30 min ≤ 30 min.
+    callModelMock.mockResolvedValue(
+      JSON.stringify({ moves: [{ blockId: "b1", start: "09:30" }] }),
+    );
+
+    const result = await runValidationLoop(
+      [block("b1", 1, "09:00", "10:00")],
+      FIXED,
+      [TASK],
+      TIGHT_SETTINGS,
+      env,
+    );
+
+    expect(result.iterations).toBe(1);
+    expect(result.residual).toEqual([]);
+    expect(result.blocks).toEqual([block("b1", 1, "09:30", "10:00")]);
+    expect(callModelMock).toHaveBeenCalledTimes(1);
   });
 });

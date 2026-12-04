@@ -23,7 +23,9 @@ import {
 // for the caller to surface — never silently accepted, never looped forever.
 //
 // The model reply is untrusted DATA: bounded, zod-validated, applied only to
-// blocks that actually exist (Task 8 discipline). RateLimitedError from the
+// blocks that actually exist and never into an inverted/zero-width span
+// (Task 8 discipline; validateRoutine clamps such spans and would report them
+// clean — spec §6: never silently accepted). RateLimitedError from the
 // gateway propagates untouched so the route can map it to a clean 429.
 
 /** Spec §6 hard cap: at most 3 fixer calls per validation run. */
@@ -37,6 +39,14 @@ const MAX_PATCH_MOVES = 200;
 const MAX_PATCH_DROPS = 200;
 const MAX_BLOCK_ID_CHARS = 64;
 const MAX_PATCH_OUTPUT_CHARS = 100_000;
+
+/**
+ * Strict zero-padded "HH:MM". Both sides of a span comparison are
+ * schema-enforced to this shape (move fields by `hhmmSchema`, block fields by
+ * Task 8's `blockSchema`), so lexicographic order equals chronological order;
+ * a block time outside the shape makes the move fail closed (never applied).
+ */
+const HHMM_STRICT = /^\d{2}:\d{2}$/;
 
 // Schemas -----------------------------------------------------------------------
 
@@ -69,11 +79,17 @@ export interface Patch {
 
 /**
  * zod patch schema: `{ moves: [{ blockId, day?, start?, end? }], drops:
- * [blockId] }` — every referenced blockId must exist in the CURRENT routine
- * (one bad id invalidates the whole patch, mirroring Task 8's taskId gate);
- * unknown ids are never partially applied.
+ * [blockId] }` — validated against the CURRENT blocks (a Map, so each move's
+ * resulting span is known):
+ *  - every referenced blockId must exist (one bad id invalidates the whole
+ *    patch, mirroring Task 8's taskId gate) — never partially applied;
+ *  - a move whose RESULTING span would be start >= end (inverted or
+ *    zero-width — e.g. a lone start-only retarget 09:00–10:00 → 22:00–10:00)
+ *    is rejected: validateRoutine clamps such spans and would otherwise
+ *    report the corruption as clean (spec §6: never silently accepted).
+ * A rejected patch is a no-op iteration; it still counts toward the cap.
  */
-function patchSchema(knownBlockIds: ReadonlySet<string>): z.ZodType<Patch> {
+function patchSchema(knownBlocks: ReadonlyMap<string, ScheduleBlock>): z.ZodType<Patch> {
   return z
     .object({
       moves: z.array(moveSchema).max(MAX_PATCH_MOVES).default([]),
@@ -81,16 +97,27 @@ function patchSchema(knownBlockIds: ReadonlySet<string>): z.ZodType<Patch> {
     })
     .superRefine((patch, ctx) => {
       patch.moves.forEach((move, index) => {
-        if (!knownBlockIds.has(move.blockId)) {
+        const block = knownBlocks.get(move.blockId);
+        if (block === undefined) {
           ctx.addIssue({
             code: "custom",
             path: ["moves", index, "blockId"],
             message: `blockId "${move.blockId}" does not exist in this routine`,
           });
+          return;
+        }
+        const start = move.start ?? block.start;
+        const end = move.end ?? block.end;
+        if (!HHMM_STRICT.test(start) || !HHMM_STRICT.test(end) || start >= end) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["moves", index],
+            message: `move would leave block ${move.blockId} inverted or zero-width (${start}–${end})`,
+          });
         }
       });
       patch.drops.forEach((blockId, index) => {
-        if (!knownBlockIds.has(blockId)) {
+        if (!knownBlocks.has(blockId)) {
           ctx.addIssue({
             code: "custom",
             path: ["drops", index],
@@ -106,10 +133,11 @@ function patchSchema(knownBlockIds: ReadonlySet<string>): z.ZodType<Patch> {
 /**
  * Parses one model reply into a patch. Defensive on purpose (same shape as
  * prompts.ts `parseModelOutput`): bounded length, markdown fences tolerated,
- * strict zod validation against the known block ids, `null` for anything else
- * — a null patch is a no-op iteration; the cap still holds.
+ * strict zod validation against the current blocks (ids + resulting spans),
+ * `null` for anything else — a null patch is a no-op iteration; the cap
+ * still holds.
  */
-function parsePatch(raw: string, knownBlockIds: ReadonlySet<string>): Patch | null {
+function parsePatch(raw: string, knownBlocks: ReadonlyMap<string, ScheduleBlock>): Patch | null {
   if (raw.length > MAX_PATCH_OUTPUT_CHARS) return null;
 
   let text = raw.trim();
@@ -125,7 +153,7 @@ function parsePatch(raw: string, knownBlockIds: ReadonlySet<string>): Patch | nu
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return null;
   }
-  const result = patchSchema(knownBlockIds).safeParse(parsed);
+  const result = patchSchema(knownBlocks).safeParse(parsed);
   return result.success ? result.data : null;
 }
 
@@ -173,7 +201,7 @@ Reply with ONLY raw JSON — no markdown fences, no commentary — of exactly th
 - moves: retarget existing blocks by id; include ONLY the fields you want to change (day, start, end). A block's task cannot be changed.
 - drops: delete blocks entirely — the only fix for a block whose task is missing or infeasible.
 - day: ${DAY_HELP} (${FIRST_DAY_ANCHOR} … ${LAST_DAY_ANCHOR}).
-- start/end: 24-hour "HH:MM" on that same day; end after start.
+- start/end: 24-hour "HH:MM" on that same day; end after start — a move whose result would be start at or after end is rejected.
 
 Rules: schedule inside the available-hours window; never overlap two blocks; never collide with fixed events or their commute buffers; put deadline-bound tasks on or before their deadline. Resolve EVERY violation listed in the context.
 
@@ -252,7 +280,7 @@ export async function runValidationLoop(
       { messages: buildFixMessages(current, residual, fixed, tasks, settings) },
       env,
     );
-    const patch = parsePatch(raw, new Set(current.map((b) => b.id)));
+    const patch = parsePatch(raw, new Map(current.map((b) => [b.id, b])));
     if (patch !== null) current = applyPatch(current, patch);
     residual = validateRoutine(current, fixed, tasks, settings);
   }
