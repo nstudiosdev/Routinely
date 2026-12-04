@@ -21,7 +21,13 @@ void main() {
 /// open the routine review and settings (Task 11) on top of the shell. A
 /// stored session is not read at startup in Phase A — sign-in is explicit.
 class RoutineApp extends StatefulWidget {
-  const RoutineApp({super.key});
+  const RoutineApp({super.key, this.apiClient});
+
+  /// Test seam: production builds its own client from `API_BASE_URL`; widget
+  /// tests inject a scripted one to drive the REAL shell (sign-in →
+  /// tasks → pushed surfaces) without touching the network or the Google
+  /// plugin channel.
+  final ApiClient? apiClient;
 
   @override
   State<RoutineApp> createState() => _RoutineAppState();
@@ -34,19 +40,30 @@ class _RoutineAppState extends State<RoutineApp> {
   late final SettingsRepository _settingsRepository;
   bool _signedIn = false;
 
+  /// The Navigator built by this state's [MaterialApp], resolved through the
+  /// key at call time. NEVER `Navigator.of(context)` from here: this State's
+  /// element sits ABOVE the MaterialApp/Navigator in the tree, and
+  /// `Navigator.of` only walks ancestors — it would throw "Navigator
+  /// operation requested with a context that does not include a Navigator".
+  /// (Task 11 review Critical; `builder`-below-Navigator was rejected
+  /// because it requires stashing a BuildContext in a field — stale-context
+  /// risk — where the key is owned by this same State.)
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
   @override
   void initState() {
     super.initState();
-    _apiClient = ApiClient(
-      // Override for other worker hosts:
-      // flutter run --dart-define=API_BASE_URL=http://192.168.1.10:8787
-      baseUrl: const String.fromEnvironment(
-        'API_BASE_URL',
-        defaultValue: 'http://localhost:8787',
-      ),
-      http: http.Client(),
-      store: SessionStore(),
-    );
+    _apiClient = widget.apiClient ??
+        ApiClient(
+          // Override for other worker hosts:
+          // flutter run --dart-define=API_BASE_URL=http://192.168.1.10:8787
+          baseUrl: const String.fromEnvironment(
+            'API_BASE_URL',
+            defaultValue: 'http://localhost:8787',
+          ),
+          http: http.Client(),
+          store: SessionStore(),
+        );
     _taskRepository = TaskRepository(api: _apiClient);
     _routineRepository = RoutineRepository(api: _apiClient);
     _settingsRepository = SettingsRepository(api: _apiClient);
@@ -56,12 +73,12 @@ class _RoutineAppState extends State<RoutineApp> {
   /// pops every pushed route first so no signed-in surface stays on top of
   /// the login screen.
   void _returnToSignIn() {
-    Navigator.of(context).popUntil((route) => route.isFirst);
+    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     setState(() => _signedIn = false);
   }
 
   void _openRoutine() {
-    Navigator.of(context).push(
+    _navigatorKey.currentState?.push(
       MaterialPageRoute<void>(
         builder: (context) => RoutineReviewScreen(
           routineRepository: _routineRepository,
@@ -74,7 +91,7 @@ class _RoutineAppState extends State<RoutineApp> {
   }
 
   void _openSettings() {
-    Navigator.of(context).push(
+    _navigatorKey.currentState?.push(
       MaterialPageRoute<void>(
         builder: (context) => SettingsScreen(
           repository: _settingsRepository,
@@ -87,6 +104,7 @@ class _RoutineAppState extends State<RoutineApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'Routine Creator',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),

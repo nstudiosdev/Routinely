@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api_client.dart';
@@ -79,6 +81,8 @@ class _RoutineReviewScreenState extends State<RoutineReviewScreen> {
       });
     } on SessionExpiredException {
       _handleSessionExpired();
+      // The session is dead — never fire the tasks fetch with it.
+      return;
     } catch (_) {
       if (!mounted) return;
       setState(() => _window = _defaultWindow);
@@ -126,6 +130,21 @@ class _RoutineReviewScreenState extends State<RoutineReviewScreen> {
       _adoptResult(result);
     } on SessionExpiredException {
       _handleSessionExpired();
+    } on ApiException catch (error) {
+      // Server-reported failure (422/429/502 `{error: code}`) — name the
+      // server's reason, not the connection.
+      if (!mounted) return;
+      setState(() {
+        _phase = _Phase.error;
+        _errorMessage = _serverErrorMessage(error);
+      });
+    } on FormatException {
+      // A response we can't parse is a broken reply, not a dead network.
+      if (!mounted) return;
+      setState(() {
+        _phase = _Phase.error;
+        _errorMessage = 'The server sent an unexpected response. Try again.';
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -133,6 +152,36 @@ class _RoutineReviewScreenState extends State<RoutineReviewScreen> {
         _errorMessage = 'Check your connection and try again.';
       });
     }
+  }
+
+  /// Copy for a worker-rejected generate call, keyed on its `{error: code}`
+  /// body; unknown codes surface the code itself (or the status) verbatim.
+  static String _serverErrorMessage(ApiException error) {
+    final code = _serverErrorCode(error.message);
+    switch (code) {
+      case 'rate_limited':
+        return 'The service is busy right now — wait a moment and try again.';
+      case 'generation_failed':
+        return 'The generator couldn\'t build a routine from your tasks. '
+            'Try again, or add more detail to them.';
+      default:
+        return 'The server rejected the request'
+            '${code != null ? ' ($code)' : ' (HTTP ${error.statusCode})'}. '
+            'Try again.';
+    }
+  }
+
+  /// `{ "error": "…" }` from a response body; null when it isn't that shape.
+  static String? _serverErrorCode(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic> && decoded['error'] is String) {
+        return decoded['error'] as String;
+      }
+    } on FormatException {
+      // Non-JSON body — fall through.
+    }
+    return null;
   }
 
   /// Installs a fresh result: draft → grid, questions → answer round
@@ -404,7 +453,8 @@ class _RoutineReviewScreenState extends State<RoutineReviewScreen> {
                   const Spacer(),
                   if (!_accepted) ...[
                     FilledButton(
-                      onPressed: _busy ? null : _accept,
+                      onPressed:
+                          _busy || result.routineId == null ? null : _accept,
                       child: const Text('Accept'),
                     ),
                     const SizedBox(width: AppSpacing.sm),

@@ -19,6 +19,9 @@ class _FakeRoutineRepository implements RoutineRepository {
   final List<GenerateResult> _results;
   int _next = 0;
 
+  /// When set, `generate` throws it instead of returning a result.
+  Object? generateError;
+
   final List<List<String>> generateAnswers = [];
   final List<String> regeneratedIds = [];
   final List<String> acceptedIds = [];
@@ -37,6 +40,8 @@ class _FakeRoutineRepository implements RoutineRepository {
   @override
   Future<GenerateResult> generate({List<String> answers = const []}) async {
     generateAnswers.add(answers);
+    final error = generateError;
+    if (error != null) throw error;
     return _take();
   }
 
@@ -77,16 +82,33 @@ class _FakeSettingsRepository implements SettingsRepository {
   Future<void> save({required String start, required String end}) async {}
 }
 
+/// Settings fetch that answers with a dead session (401 → SessionExpired).
+class _ExpiredSettingsRepository implements SettingsRepository {
+  @override
+  ApiClient get api => throw UnsupportedError('not used by widget tests');
+
+  @override
+  Future<AvailableHours> fetch() async =>
+      throw const SessionExpiredException();
+
+  @override
+  Future<void> save({required String start, required String end}) async {}
+}
+
 class _FakeTaskRepository implements TaskRepository {
   _FakeTaskRepository({this.seed = const []});
 
   final List<Task> seed;
+  int fetchAllCalls = 0;
 
   @override
   ApiClient get api => throw UnsupportedError('not used by widget tests');
 
   @override
-  Future<List<Task>> fetchAll() async => seed;
+  Future<List<Task>> fetchAll() async {
+    fetchAllCalls += 1;
+    return seed;
+  }
 
   @override
   Future<Task> create(TaskDraft draft) async =>
@@ -140,7 +162,7 @@ RoutineBlock _block({
 }
 
 GenerateResult _draft({
-  String routineId = 'routine-1',
+  String? routineId = 'routine-1',
   int version = 3,
   List<RoutineBlock> blocks = const [],
   List<Violation> violations = const [],
@@ -461,6 +483,68 @@ void main() {
       ['Lessons start at 18:00'],
     ]);
     expect(find.text('Guitar practice'), findsOneWidget);
+  });
+
+  group('review hardening (task 11 review fixes)', () {
+    testWidgets('a dead session during context load never fires the tasks fetch',
+        (WidgetTester tester) async {
+      final taskRepository = _FakeTaskRepository(seed: tasks);
+      var expired = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: RoutineReviewScreen(
+            routineRepository: _FakeRoutineRepository(),
+            taskRepository: taskRepository,
+            settingsRepository: _ExpiredSettingsRepository(),
+            onSessionExpired: () => expired++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(expired, 1);
+      // The doomed second request must never go out on a dead session.
+      expect(taskRepository.fetchAllCalls, 0);
+    });
+
+    testWidgets('a server-reported generation failure shows its own message',
+        (WidgetTester tester) async {
+      final repository = _FakeRoutineRepository()
+        ..generateError = const ApiException(
+          statusCode: 422,
+          message: '{"error":"generation_failed"}',
+        );
+      await pumpReview(tester, routineRepository: repository);
+      await generateDraft(tester);
+
+      expect(
+        find.text(
+          'The generator couldn\'t build a routine from your tasks. '
+          'Try again, or add more detail to them.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Check your connection and try again.'), findsNothing);
+    });
+
+    testWidgets('Accept stays disabled when the result carries no routineId',
+        (WidgetTester tester) async {
+      await pumpReview(
+        tester,
+        routineRepository: _FakeRoutineRepository(results: [
+          _draft(routineId: null, version: 1),
+        ]),
+        taskRepository: _FakeTaskRepository(seed: tasks),
+      );
+      await generateDraft(tester);
+
+      final accept = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Accept'),
+      );
+      expect(accept.onPressed, isNull);
+    });
   });
 
   group('navigation entries (shell wiring)', () {
