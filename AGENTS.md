@@ -6,9 +6,9 @@ This project uses a graphify knowledge graph to answer architecture/codebase
 questions without re-reading files. **Query the graph before reading source files.**
 
 - **Always pass** `project_path` = the root of the checkout you are executing in
-  (the directory containing `graphify-out/` — during Phase A that is the
-  worktree `C:\Users\pnasi\.local\share\opencode\worktree\e29820\phase-a`, after
-  merge it is `F:\Context_Based_Routine_Creator`). The server default graph is a
+  (the directory containing `graphify-out/`) — since the 2026-12-04 relocation
+  that is always `F:\Context_Based_Routine_Creator` (the Phase-A worktree was
+  dissolved; branch `phase-a` is checked out here). The server default graph is a
   different project (`D:\scentsation\scentsation-app`) — wrong graph = wrong answers.
 - Tools: `query_graph`, `affected`, `shortest_path`, `get_node`, `get_neighbors`,
   `god_nodes`, `get_section`, `graph_stats`.
