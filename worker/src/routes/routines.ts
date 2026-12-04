@@ -19,12 +19,16 @@ import {
   listReplanFeedback,
   listTasks,
   type NewScheduleBlock,
+  type Task,
 } from "../db/queries";
+import { runValidationLoop, type FixLoopResult } from "../validate/fixer";
 import {
   DAY_OF_WEEK_LABELS,
   validateRoutine,
   type FixedEvent,
+  type ScheduleBlock,
   type UserSettings,
+  type Violation,
 } from "../validate/rules";
 import {
   REPAIR_MESSAGE,
@@ -105,6 +109,28 @@ async function invokeModel(req: ModelRequest, env: Env): Promise<string> {
   }
 }
 
+/**
+ * The generation flow's wrapper around Task 10's bounded fixer loop — error
+ * mapping identical to `invokeModel` (a rate-limit rejection from INSIDE the
+ * loop surfaces as a clean 429; any other upstream failure becomes a 502) and,
+ * like it, never retries: the fixer's own cap (3) is the only bound. The loop
+ * runs BEFORE any persistence, so a rejection here leaves no routine row.
+ */
+async function invokeFixLoop(
+  blocks: ScheduleBlock[],
+  fixed: FixedEvent[],
+  tasks: Task[],
+  settings: UserSettings,
+  env: Env,
+): Promise<FixLoopResult> {
+  try {
+    return await runValidationLoop(blocks, fixed, tasks, settings, env);
+  } catch (error) {
+    if (error instanceof RateLimitedError) throw new HttpError(429, "rate_limited");
+    throw new HttpError(502, "generation_failed");
+  }
+}
+
 // Day encoding — DERIVED, never restated (controller ruling: the 0–6
 // convention lives only in validate/rules.ts). Reorder DAY_OF_WEEK_LABELS
 // once and every code below follows: the full day set, the RRULE code→index
@@ -178,8 +204,10 @@ interface GenerationOptions {
 /**
  * The centerpiece flow (spec §4): gather context → ONE sufficiency/generation
  * prompt through the gateway → parse defensively → at most ONE repair re-call
- * → either `needs_questions` (no routine row) or a persisted `draft` version
- * with deterministically computed `violations`.
+ * → either `needs_questions` (no routine row) or a `draft` version whose
+ * blocks pass through validation and — when they violate — the bounded fixer
+ * loop (spec §6, hard cap 3) BEFORE anything is persisted. The response
+ * surfaces `violations`, the fixer's `iterations` and its `residual`.
  */
 async function performGeneration(
   env: Env,
@@ -237,12 +265,61 @@ async function performGeneration(
 
   if (outcome.kind === "questions") {
     // Sufficiency check failed → NO routine row (Task 8 brief; spec §4).
+    // Shape mirrors the draft response (no fixer ran, hence 0 / []).
     return Response.json({
       routineId: null,
       version: null,
       status: "needs_questions",
       questions: outcome.questions,
       violations: [],
+      iterations: 0,
+      residual: [],
+    });
+  }
+
+  // Persistent ids are assigned BEFORE validation: the fixer moves/drops
+  // blocks by these ids, and the exact (repaired) set below is what gets
+  // persisted — no ids are regenerated between validating and inserting.
+  const draftBlocks: NewScheduleBlock[] = outcome.blocks.map((block) => ({
+    id: crypto.randomUUID(),
+    taskId: block.taskId,
+    day: block.day,
+    start: block.start,
+    end: block.end,
+    kind: block.kind,
+  }));
+
+  // Deterministic validation (Task 9's module) — no LLM, pure. A violating
+  // draft is repaired by the bounded fixer loop (Task 10, spec §6: HARD CAP 3,
+  // single model path, no internal retry) BEFORE anything is persisted, so a
+  // rejection mid-loop leaves no partial routine row (spec §4: schema
+  // validation → invalid → validation loop). Draft-only semantics unchanged:
+  // repair output flows through the exact same insert path as a clean draft.
+  const userSettings = toUserSettings(settings);
+  let iterations = 0;
+  let residual: Violation[] = validateRoutine(
+    draftBlocks,
+    fixedEvents,
+    tasks,
+    userSettings,
+  );
+  let finalBlocks: NewScheduleBlock[] = draftBlocks;
+  if (residual.length > 0) {
+    const fix = await invokeFixLoop(draftBlocks, fixedEvents, tasks, userSettings, env);
+    iterations = fix.iterations;
+    residual = fix.residual;
+    finalBlocks = fix.blocks.map((block) => {
+      // Unreachable: the zod gate guarantees a non-null taskId and the fixer
+      // never edits one. Fail closed rather than persist a malformed row.
+      if (block.taskId === null) throw new HttpError(422, "generation_failed");
+      return {
+        id: block.id,
+        taskId: block.taskId,
+        day: block.day,
+        start: block.start,
+        end: block.end,
+        kind: block.kind,
+      };
     });
   }
 
@@ -261,24 +338,20 @@ async function performGeneration(
     },
   });
 
-  const newBlocks: NewScheduleBlock[] = outcome.blocks.map((block) => ({
-    id: crypto.randomUUID(),
-    taskId: block.taskId,
-    day: block.day,
-    start: block.start,
-    end: block.end,
-    kind: block.kind,
-  }));
-  await insertScheduleBlocks(env, routine.id, newBlocks);
-
-  // Deterministic validation (Task 9's module) — no LLM, pure.
-  const violations = validateRoutine(newBlocks, fixedEvents, tasks, toUserSettings(settings));
+  await insertScheduleBlocks(env, routine.id, finalBlocks);
 
   return Response.json({
     routineId: routine.id,
     version: routine.version,
     status: "draft",
-    violations,
+    blocks: finalBlocks,
+    // `violations` keeps its Task 8 meaning (the returned routine's current
+    // violations); `residual` is what the fixer could NOT repair (spec §6 —
+    // surfaced, never silently accepted). After the loop both describe the
+    // same validation result, and when the draft was clean both are [].
+    violations: residual,
+    iterations,
+    residual,
   });
 }
 
@@ -363,11 +436,16 @@ const UNREALISTIC_PATH =
  * Routine generation + versioning (Task 8), all session-protected:
  *
  * - `POST /api/routines/generate`
- *   → `200 { routineId, version, status: 'draft', violations }` or
+ *   → `200 { routineId, version, status: 'draft', blocks, violations,
+ *          iterations, residual }` or
  *   `200 { routineId: null, version: null, status: 'needs_questions',
- *          questions, violations: [] }`
+ *          questions, violations: [], iterations: 0, residual: [] }`
+ *   A violating draft is repaired by the bounded fixer (spec §6, hard cap 3
+ *   model calls) before anything is persisted; `residual` is what the fixer
+ *   could not repair.
  *   (422 `generation_failed` after the single bounded repair, 429
- *   `rate_limited`, 502 `generation_failed` on upstream failure).
+ *   `rate_limited` — including mid-fix-loop — , 502 `generation_failed` on
+ *   upstream failure).
  * - `POST /api/routines/:id/regenerate` → same shape; new version = MAX+1,
  *   old routine row untouched (404 unknown id).
  * - `POST /api/routines/:id/accept` → `204`; version becomes `active`, any

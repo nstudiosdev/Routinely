@@ -186,11 +186,17 @@ describe("POST /api/routines/generate", () => {
       kind: "flexible",
     });
 
-    // ONE sufficiency/generation prompt — no hidden extra calls.
-    expect(callModelMock).toHaveBeenCalledTimes(1);
-    // The prompt embeds structured task facts (task row), not raw files.
+    // ONE sufficiency/generation prompt (call 0), then Task 10b's fixer loop:
+    // this draft overlaps and every mocked reply is a generation-shaped JSON,
+    // which the fixer parses as a no-op patch — so it runs its full cap of 3
+    // attempts and the residual overlap is still surfaced (never accepted).
+    expect(callModelMock).toHaveBeenCalledTimes(4);
     expect(promptOf(0)).toContain("Learn guitar");
     expect(promptOf(0)).toContain(taskId);
+    expect(generated.body.iterations).toBe(3);
+    const residual = generated.body.residual as Array<{ rule: string }>;
+    expect(residual).toHaveLength(1);
+    expect(residual[0].rule).toBe("overlap");
   });
 
   it("(b) mock returns { questions } → 200 needs_questions, NO routine row", async () => {
