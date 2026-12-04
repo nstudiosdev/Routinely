@@ -169,20 +169,23 @@ export interface GenerationContext {
 }
 
 // Day labels come from the ONE shared constant so prompt and UI grid can
-// never disagree with the validator's 0–6 numbering.
+// never disagree with the validator's 0–6 numbering. Both the help line and
+// the boundary anchors are DERIVED — no literal "Sunday"/"Saturday" below.
 const DAY_HELP = DAY_OF_WEEK_LABELS.map((label, index) => `${index} = ${label}`).join(
   ", ",
 );
+const FIRST_DAY_ANCHOR = `${MIN_DAY_OF_WEEK} = ${DAY_OF_WEEK_LABELS[MIN_DAY_OF_WEEK]}`;
+const LAST_DAY_ANCHOR = `${MAX_DAY_OF_WEEK} = ${DAY_OF_WEEK_LABELS[MAX_DAY_OF_WEEK]}`;
 
 const SYSTEM_PROMPT = `You are a scheduling assistant that builds one weekly routine for one user.
 
 Reply with ONLY raw JSON — no markdown fences, no commentary — in exactly one of two shapes:
 
 1. {"questions": ["..."]}
-   Clarifying questions: 1 to ${MAX_QUESTIONS} short strings, ONLY for genuinely unknown constraints. You get at most ONE round of clarifying questions in total: when the user's answers are present in the message, never ask again — produce blocks from your best judgment instead.
+   Clarifying questions: 1 to ${MAX_QUESTIONS} short strings, ONLY for genuinely unknown constraints. You get at most ONE round of clarifying questions in total: when the context contains clarifyingAnswers (the user's replies), never ask again — produce blocks from your best judgment instead.
 
 2. {"blocks": [{"taskId": "...", "day": 0, "start": "07:30", "end": "09:00", "kind": "flexible"}]}
-   - day: ${DAY_HELP} (${MIN_DAY_OF_WEEK} = Sunday … ${MAX_DAY_OF_WEEK} = Saturday).
+   - day: ${DAY_HELP} (${FIRST_DAY_ANCHOR} … ${LAST_DAY_ANCHOR}).
    - start/end: 24-hour "HH:MM" on that same day; end after start.
    - kind: "fixed" for a block anchored to a fixed event, "flexible" otherwise.
    - taskId MUST be exactly one of the task ids given in the context; every block needs a task.
@@ -222,15 +225,12 @@ function buildUserMessage(ctx: GenerationContext): string {
     userSettings: ctx.settings,
     availableHoursWindow: ctx.availableHours,
     recentReplanFeedback: ctx.feedback,
+    // Clarifying answers are user-supplied text too — they stay INSIDE the
+    // untrusted fence like everything else (never appended outside it).
+    ...(ctx.answers.length > 0 && { clarifyingAnswers: ctx.answers }),
   };
 
-  let message = `<context>\n${fenceSafe(JSON.stringify(snapshot, null, 2))}\n</context>`;
-  if (ctx.answers.length > 0) {
-    message += `\n\nAnswers to your earlier clarifying questions (one round only — do not ask more):\n${fenceSafe(
-      JSON.stringify(ctx.answers, null, 2),
-    )}`;
-  }
-  return message;
+  return `<context>\n${fenceSafe(JSON.stringify(snapshot, null, 2))}\n</context>`;
 }
 
 /** The two messages of a normal generation (sufficiency check + context). */

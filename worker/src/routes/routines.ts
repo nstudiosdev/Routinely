@@ -21,6 +21,7 @@ import {
   type NewScheduleBlock,
 } from "../db/queries";
 import {
+  DAY_OF_WEEK_LABELS,
   validateRoutine,
   type FixedEvent,
   type UserSettings,
@@ -104,25 +105,35 @@ async function invokeModel(req: ModelRequest, env: Env): Promise<string> {
   }
 }
 
-const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
-const RRULE_WEEKDAYS: Record<string, number> = {
-  SU: 0,
-  MO: 1,
-  TU: 2,
-  WE: 3,
-  TH: 4,
-  FR: 5,
-  SA: 6,
-};
+// Day encoding — DERIVED, never restated (controller ruling: the 0–6
+// convention lives only in validate/rules.ts). Reorder DAY_OF_WEEK_LABELS
+// once and every code below follows: the full day set, the RRULE code→index
+// mapping, and the prompt labels all read from that single source.
+
+/** Every valid day number, derived from the shared labels array. */
+const ALL_DAYS: number[] = DAY_OF_WEEK_LABELS.map((_, index) => index);
 
 /**
- * Maps `fixed_events.recur_rule` to weekday numbers (0 = Sunday … 6) for
- * `validateRoutine` — RRULE parsing is deliberately out of scope for the
- * rules module, so the caller does it. Bounded and deterministic: only BYDAY
- * is read (no evaluation); a rule without a readable BYDAY is treated as
- * recurring every day, which is the conservative choice for collision checks.
+ * RRULE two-letter weekday codes in label order: Sunday → "SU", … "SA".
+ * Derived from the label's first two letters, so the code↔index mapping can
+ * never drift from DAY_OF_WEEK_LABELS.
  */
-function daysOfRecurRule(recurRule: string): number[] {
+export const RRULE_WEEKDAY_CODES: readonly string[] = DAY_OF_WEEK_LABELS.map(
+  (label) => label.slice(0, 2).toUpperCase(),
+);
+
+const RRULE_WEEKDAYS: Record<string, number> = Object.fromEntries(
+  RRULE_WEEKDAY_CODES.map((code, day) => [code, day]),
+);
+
+/**
+ * Maps `fixed_events.recur_rule` to weekday numbers for `validateRoutine` —
+ * RRULE parsing is deliberately out of scope for the rules module, so the
+ * caller does it. Bounded and deterministic: only BYDAY is read (no
+ * evaluation); a rule without a readable BYDAY is treated as recurring every
+ * day, which is the conservative choice for collision checks.
+ */
+export function daysOfRecurRule(recurRule: string): number[] {
   const match = /BYDAY=([A-Za-z,]+)/i.exec(recurRule);
   if (match === null) return [...ALL_DAYS];
   const days = new Set<number>();
