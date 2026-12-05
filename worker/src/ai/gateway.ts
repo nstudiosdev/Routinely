@@ -20,9 +20,9 @@ export class RateLimitedError extends Error {}
 // rate-limited path, no retry storms).
 
 const NIM_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
-// The brief leaves `model` optional with no specified default; NIM's own
-// /v1/chat/completions docs default to this model.
-const DEFAULT_MODEL = "meta/llama-3.3-70b-instruct";
+// Default model for the chokepoint. User directive (2026-12-05): the NVIDIA
+// nemotron model from the local .env file; overridable per-deploy via env.NIM_MODEL.
+const DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 const RATE_LIMIT_PER_MINUTE = 40;
 const CACHE_TTL_SECONDS = 300;
 
@@ -73,7 +73,7 @@ export async function callModel(req: ModelRequest, env: Env): Promise<string> {
   }
 
   const body = JSON.stringify({
-    model: req.model ?? DEFAULT_MODEL,
+    model: req.model ?? env.NIM_MODEL ?? DEFAULT_MODEL,
     messages: req.messages,
     ...(req.maxTokens !== undefined && { max_tokens: req.maxTokens }),
   });

@@ -1,0 +1,6 @@
+﻿# Template for local dev config. Copy to .dev.vars (gitignored) and fill in.
+# wrangler dev reads worker/.dev.vars automatically.
+NIM_API_KEY=nvapi-...
+NIM_MODEL=nvidia/nemotron-3-ultra-550b-a55b
+SESSION_SECRET=generate-with-48-random-bytes-base64
+GOOGLE_CLIENT_ID=<Google Cloud OAuth client ID, type Web, origins http://localhost:8787 + flutter web-server origin>
