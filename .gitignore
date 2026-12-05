@@ -9,3 +9,6 @@ node_modules/
 wrangler.lock
 .wrangler/
 .dev.vars
+
+# OAuth client secret downloads (never commit)
+client_secret_*.json
