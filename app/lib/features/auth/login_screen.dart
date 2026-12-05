@@ -44,7 +44,8 @@ class _LoginScreenState extends State<LoginScreen> {
     } on SignInCancelledException {
       // The user dismissed the Google flow — quietly return to idle.
       if (mounted) setState(() => _status = _SignInStatus.idle);
-    } on SessionExpiredException {
+    } on SessionExpiredException catch (error) {
+      debugPrint('Sign-in failed: $error');
       if (mounted) {
         setState(() {
           _status = _SignInStatus.error;
@@ -52,6 +53,9 @@ class _LoginScreenState extends State<LoginScreen> {
         });
       }
     } catch (error) {
+      // The user-facing copy stays generic; the real cause (e.g. the FedCM
+      // timeout's config hints) goes to the console for E2E/production logs.
+      debugPrint('Sign-in failed: $error');
       if (mounted) {
         setState(() {
           _status = _SignInStatus.error;

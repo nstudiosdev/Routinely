@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 
@@ -45,12 +47,95 @@ typedef IdTokenFlow = Future<String?> Function();
 
 bool _googleSignInInitialized = false;
 
+/// How long the web (FedCM) flow waits for a sign-in event before reporting
+/// the dialog as unavailable.
+///
+/// The web plugin intentionally ignores `isNotDisplayed` moments, so a dialog
+/// that never appears produces no event at all — this timeout is the only
+/// thing that turns that silence into a failure the user can see.
+const Duration kWebSignInTimeout = Duration(seconds: 45);
+
+/// Web half of [_pluginIdTokenFlow]: waits for the FedCM sign-in result.
+///
+/// On web `attemptLightweightAuthentication()` returns `null` immediately —
+/// the outcome arrives later as a [GoogleSignInAuthenticationEventSignIn] on
+/// [events]. The subscription is therefore established *before* [trigger]
+/// runs: the stream is broadcast, so an event emitted before anyone listens
+/// is lost.
+///
+/// [events], [trigger] and [timeout] are injected so tests can drive this
+/// flow on the VM, where `kIsWeb` is always false.
+Future<String?> webIdTokenFlow({
+  required Stream<GoogleSignInAuthenticationEvent> events,
+  required Future<void> Function() trigger,
+  Duration timeout = kWebSignInTimeout,
+}) async {
+  final completer = Completer<String?>();
+  // Subscribe first — everything below only starts once the listener exists,
+  // so an event emitted from inside the trigger cannot be missed.
+  final subscription = events.listen(
+    (event) {
+      if (event is GoogleSignInAuthenticationEventSignIn &&
+          !completer.isCompleted) {
+        completer.complete(event.user.authentication.idToken);
+      }
+    },
+    onError: (Object error, StackTrace stackTrace) {
+      if (!completer.isCompleted) completer.completeError(error, stackTrace);
+    },
+    onDone: () {
+      if (!completer.isCompleted) {
+        completer.completeError(
+          StateError('authenticationEvents closed before a sign-in event'),
+        );
+      }
+    },
+  );
+
+  try {
+    await trigger();
+    return await completer.future.timeout(
+      timeout,
+      onTimeout: () => throw GoogleSignInException(
+        code: GoogleSignInExceptionCode.uiUnavailable,
+        description:
+            'The Google sign-in dialog did not appear within '
+            '${timeout.inSeconds} seconds. Check that this origin is allowed '
+            'for the OAuth client, that the account is a test user, and that '
+            'the browser is not blocking the dialog.',
+      ),
+    );
+  } on GoogleSignInException catch (error) {
+    // The user skipped or dismissed the FedCM dialog — a quiet cancellation,
+    // not a failure (same convention as the non-web path).
+    if (error.code == GoogleSignInExceptionCode.canceled ||
+        error.code == GoogleSignInExceptionCode.interrupted) {
+      throw const SignInCancelledException();
+    }
+    rethrow;
+  } finally {
+    await subscription.cancel();
+  }
+}
+
 Future<String?> _pluginIdTokenFlow() async {
   final signIn = GoogleSignIn.instance;
   // initialize() must be called exactly once before authenticate().
   if (!_googleSignInInitialized) {
     await signIn.initialize();
     _googleSignInInitialized = true;
+  }
+  if (kIsWeb) {
+    // authenticate() is unsupported on web (the web plugin throws
+    // UnimplementedError); the FedCM flow reports its outcome later on
+    // authenticationEvents instead.
+    return webIdTokenFlow(
+      events: signIn.authenticationEvents,
+      trigger: () async {
+        await signIn.attemptLightweightAuthentication();
+      },
+      timeout: kWebSignInTimeout,
+    );
   }
   try {
     final account = await signIn.authenticate();
