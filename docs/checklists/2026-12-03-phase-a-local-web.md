@@ -33,10 +33,10 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
 | `google-signin-client_id` meta in `app/web/index.html` | ⬜ **MISSING** | `app/web/index.html` has no such tag yet — gates web sign-in; add via §1.3 |
 | Google OAuth consent-screen **test user** | ⬜ pending | app stays in "Testing" publishing status; the signing-in Google account must be added as a test user (§1.2 step 4) |
 | chrome-devtools MCP | ✅ verified launchable | brings its own browser; no Chrome executable needed |
-| Local D1 migrations | ⬜ **never applied** | `worker/.wrangler/state/` does not exist yet — one-time step §1.4 |
+| Local D1 migrations | ✅ **applied** (controller, 2026-12-05) | `npx wrangler d1 migrations apply routine-db --local` run — 0001 + 0002 verified; tables confirmed (`tasks`, `routines`, `profiles`, `task_documents`, …). Boot-verified: `wrangler dev` up on 8787, all bindings loaded, `GET /api/tasks` → 401 `{"error":"missing bearer token"}` (route alive, auth on) |
 | Flutter toolchain | ✅ ready | prepend `F:\flutter\bin` to `PATH` |
 | Ports 8787 / 8080 | ✅ free to use | worker / flutter web-server |
-| Test PDF fixture | ⬜ **supply one** | no `.pdf` exists anywhere in the repo — have a small PDF **with selectable text** ready (a scanned/image-only PDF fails with "Couldn't read any text from that file.") |
+| Test PDF fixture | ✅ **provided** (controller, 2026-12-05) | `docs/checklists/fixtures/e2e-sample.pdf` (1552 bytes, selectable text: weekly planning notes) — generated with the same `syncfusion_flutter_pdf` the app extracts with; regenerate via the pattern in `task-12-report.md` |
 | NIM quota | ✅ | free tier ~40 RPM; local in-isolate bucket 40 RPM (`gateway.ts:26`) — a burst rejection surfaces as HTTP 429, never a retry |
 
 ---
