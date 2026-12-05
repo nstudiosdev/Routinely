@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 
@@ -16,9 +16,11 @@ class EmptyDocumentException implements Exception {
 
 // Types ------------------------------------------------------------------------
 
-/// Extracts plain text from a picked file — injectable so tests never parse
-/// a real PDF (Task 7 brief: extraction mocked at the uploader boundary).
-typedef DocumentTextExtractor = Future<String> Function(File file);
+/// Extracts plain text from a picked document's raw bytes — injectable so
+/// tests never parse a real PDF (Task 7 brief: extraction mocked at the
+/// uploader boundary). Bytes, not a filesystem `File`: Flutter Web never has
+/// a path (Task 12a).
+typedef DocumentTextExtractor = Future<String> Function(Uint8List bytes);
 
 /// Lifecycle of a `task_documents` row (mirrors the worker's `DocumentState`).
 enum DocumentStatus { pending, cached, failed }
@@ -52,8 +54,8 @@ class TaskDocument {
 
 /// Pure-Dart PDF text extraction (syncfusion) — runs on the client, never in
 /// the Worker (spec: PDF parsing must not run in the 10 ms-CPU Worker).
-Future<String> extractPdfText(File file) async {
-  final bytes = await file.readAsBytes();
+/// Works directly from [bytes], so it is identical on web, desktop, mobile.
+Future<String> extractPdfText(Uint8List bytes) async {
   final document = PdfDocument(inputBytes: bytes);
   try {
     return PdfTextExtractor(document).extractText();
@@ -78,11 +80,16 @@ class DocumentUploader {
   final ApiClient api;
   final DocumentTextExtractor _extractor;
 
-  /// Extracts text from [file] in-process, then uploads it for [taskId].
+  /// Extracts text from the picked document's [bytes] in-process, then
+  /// uploads it for [taskId] under [filename].
   /// Returns the `documentId` of the accepted (202, `pending`) row.
-  Future<String> extractAndUpload(File file, String taskId) async {
-    final text = await _extractor(file);
-    return uploadText(taskId, filenameOf(file), text);
+  Future<String> extractAndUpload(
+    Uint8List bytes,
+    String taskId,
+    String filename,
+  ) async {
+    final text = await _extractor(bytes);
+    return uploadText(taskId, filename, text);
   }
 
   /// Uploads already-extracted [text] — also the retry path: re-POSTing the
@@ -116,7 +123,4 @@ class DocumentUploader {
         TaskDocument.fromJson(row as Map<String, dynamic>),
     ];
   }
-
-  /// Last path segment — works for both POSIX and Windows paths.
-  static String filenameOf(File file) => file.uri.pathSegments.last;
 }

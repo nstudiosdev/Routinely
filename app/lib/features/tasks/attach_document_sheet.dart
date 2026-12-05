@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,9 +9,21 @@ import '../../data/document_uploader.dart';
 
 // Types -------------------------------------------------------------------------
 
+/// One picked PDF: the raw bytes plus the filename the worker keys on.
+///
+/// Flutter Web's `file_picker` resolves a blob with no filesystem path, so
+/// the entire attach contract is bytes-based (Task 12a — the old `File`-bound
+/// contract silently no-op'd on web).
+class PickedDocument {
+  const PickedDocument({required this.filename, required this.bytes});
+
+  final String filename;
+  final Uint8List bytes;
+}
+
 /// Opens the platform picker for one PDF; `null` when the user cancels.
 /// Injectable so widget tests never touch the platform channel.
-typedef DocumentPicker = Future<File?> Function();
+typedef DocumentPicker = Future<PickedDocument?> Function();
 
 // Entry point -------------------------------------------------------------------
 
@@ -80,9 +92,9 @@ class _AttachDocumentSheetState extends State<AttachDocumentSheet> {
   String? _actionError; // pick/upload failure (inline banner)
   bool _busy = false; // extraction/upload in flight
 
-  /// Files picked this session, keyed by filename — retry re-uploads the
-  /// remembered file so the same text is re-POSTed (idempotent server-side).
-  final Map<String, File> _knownFiles = {};
+  /// Documents picked this session, keyed by filename — retry re-uploads the
+  /// remembered bytes so the same text is re-POSTed (idempotent server-side).
+  final Map<String, PickedDocument> _knownDocuments = {};
 
   @override
   void initState() {
@@ -127,20 +139,20 @@ class _AttachDocumentSheetState extends State<AttachDocumentSheet> {
   // Actions --------------------------------------------------------------------
 
   Future<void> _attach() async {
-    final file = await _pick();
-    if (file == null || !mounted) return;
-    await _upload(file);
+    final document = await _pick();
+    if (document == null || !mounted) return; // user cancelled
+    await _upload(document);
   }
 
   Future<void> _retry(TaskDocument document) async {
-    // Remembered file → the same text is re-POSTed; otherwise re-pick (the
+    // Remembered bytes → the same text is re-POSTed; otherwise re-pick (the
     // same file re-POSTs the same text under the same filename hash).
-    final file = _knownFiles[document.filename] ?? await _pick();
-    if (file == null || !mounted) return;
-    await _upload(file);
+    final picked = _knownDocuments[document.filename] ?? await _pick();
+    if (picked == null || !mounted) return;
+    await _upload(picked);
   }
 
-  Future<File?> _pick() async {
+  Future<PickedDocument?> _pick() async {
     final pick = widget.pickFile ?? _pickPdf;
     try {
       return await pick();
@@ -153,14 +165,26 @@ class _AttachDocumentSheetState extends State<AttachDocumentSheet> {
     }
   }
 
-  Future<void> _upload(File file) async {
+  Future<void> _upload(PickedDocument document) async {
+    if (document.bytes.isEmpty) {
+      // The pick resolved to nothing readable — surface it instead of
+      // silently doing nothing (Task 12a: no silent no-op on web).
+      _setActionError(
+        "Couldn't read that file. It may be empty or damaged — please try again.",
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _actionError = null;
     });
     try {
-      await widget.uploader.extractAndUpload(file, widget.taskId);
-      _knownFiles[DocumentUploader.filenameOf(file)] = file;
+      await widget.uploader.extractAndUpload(
+        document.bytes,
+        widget.taskId,
+        document.filename,
+      );
+      _knownDocuments[document.filename] = document;
       await _refresh();
     } on EmptyDocumentException {
       _setActionError("Couldn't read any text from that file. It may not be a valid PDF.");
@@ -452,16 +476,20 @@ class _ErrorBanner extends StatelessWidget {
 
 // Default picker -------------------------------------------------------------------
 
-/// Real `file_picker` flow: one PDF, resolved to a local [File] (the brief's
-/// extraction contract is a `File` → pure-Dart syncfusion text extraction).
-Future<File?> _pickPdf() async {
+/// Real `file_picker` flow: one PDF, resolved to raw bytes. Flutter Web never
+/// exposes a filesystem path (blob-backed result), so bytes are the contract
+/// (Task 12a); `readAsBytes()` resolves the file identically on desktop and
+/// mobile. Returns `null` only when the user cancels.
+Future<PickedDocument?> _pickPdf() async {
   final results = await FilePicker.pickFiles(
     type: FileType.custom,
     allowedExtensions: ['pdf'],
     dialogTitle: 'Pick a PDF document',
   );
-  if (results.isEmpty) return null;
-  final path = results.first.path;
-  if (path == null) return null; // e.g. web: bytes without a local path
-  return File(path);
+  if (results.isEmpty) return null; // user cancelled
+  final picked = results.first;
+  return PickedDocument(
+    filename: picked.name,
+    bytes: await picked.readAsBytes(),
+  );
 }

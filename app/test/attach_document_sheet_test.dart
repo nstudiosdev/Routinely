@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -67,7 +67,21 @@ class _FakeServer {
 
 const _extractedText = 'CS101: weekly labs due every Friday.';
 
-Future<String> _fakeExtractor(File file) async => _extractedText;
+/// Stand-in for the bytes a web/desktop picker resolves: no path, no File.
+final _pickBytes = Uint8List.fromList([37, 80, 68, 70]); // %PDF
+
+PickedDocument _pickedPdf({Uint8List? bytes}) => PickedDocument(
+      filename: 'syllabus.pdf',
+      bytes: bytes ?? _pickBytes,
+    );
+
+/// Captures the bytes the sheet forwards to extraction (identity-checked).
+Uint8List? _extractedBytes;
+
+Future<String> _fakeExtractor(Uint8List bytes) async {
+  _extractedBytes = bytes;
+  return _extractedText;
+}
 
 DocumentUploader _uploaderWith(_FakeServer server, SessionStore store) {
   return DocumentUploader(
@@ -117,6 +131,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     store = SessionStore();
+    _extractedBytes = null;
   });
 
   group('AttachDocumentSheet', () {
@@ -133,7 +148,7 @@ void main() {
         uploader: uploader,
         pickFile: () async {
           pickCount++;
-          return File('/docs/syllabus.pdf');
+          return _pickedPdf();
         },
       );
       await tester.tap(find.byKey(const Key('open-sheet')));
@@ -157,7 +172,9 @@ void main() {
       server.gatePost!.complete();
       await tester.pumpAndSettle();
 
-      // The POST carried the pre-extracted text — never a file.
+      // The POST carried the pre-extracted text — never a file. The extractor
+      // received the very bytes the picker handed over.
+      expect(_extractedBytes, same(_pickBytes));
       expect(server.posted, [
         {'filename': 'syllabus.pdf', 'text': _extractedText},
       ]);
@@ -181,7 +198,7 @@ void main() {
         uploader: uploader,
         pickFile: () async {
           pickCount++;
-          return File('/docs/syllabus.pdf');
+          return _pickedPdf();
         },
       );
       await tester.tap(find.byKey(const Key('open-sheet')));
@@ -204,6 +221,138 @@ void main() {
       expect(pickCount, 1);
       expect(server.posted, hasLength(2));
       expect(server.posted[1], server.posted[0]);
+    });
+
+    testWidgets(
+        'a pick that yields no usable bytes shows an error and uploads nothing',
+        (tester) async {
+      final server = _FakeServer();
+      final uploader = _uploaderWith(server, store);
+
+      // The web-era failure mode: a "file" arrives with nothing readable in
+      // it (no path, no bytes) — must never be a silent no-op.
+      await _pumpLauncher(
+        tester,
+        uploader: uploader,
+        pickFile: () async => _pickedPdf(bytes: Uint8List(0)),
+      );
+      await tester.tap(find.byKey(const Key('open-sheet')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Attach document'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining("Couldn't read that file"), findsOneWidget);
+      expect(server.posted, isEmpty);
+      expect(_extractedBytes, isNull); // extraction never ran
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(
+        tester.widget<OutlinedButton>(find.byType(OutlinedButton)).onPressed,
+        isNotNull, // not stuck busy
+      );
+    });
+
+    testWidgets('a cancelled pick stays silent — no banner, no upload',
+        (tester) async {
+      final server = _FakeServer();
+      final uploader = _uploaderWith(server, store);
+
+      await _pumpLauncher(
+        tester,
+        uploader: uploader,
+        pickFile: () async => null,
+      );
+      await tester.tap(find.byKey(const Key('open-sheet')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Attach document'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining("Couldn't"), findsNothing);
+      expect(server.posted, isEmpty);
+    });
+
+    testWidgets('a failing file picker surfaces the error banner',
+        (tester) async {
+      final server = _FakeServer();
+      final uploader = _uploaderWith(server, store);
+
+      await _pumpLauncher(
+        tester,
+        uploader: uploader,
+        pickFile: () async => throw StateError('platform channel dead'),
+      );
+      await tester.tap(find.byKey(const Key('open-sheet')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Attach document'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text("Couldn't open the file picker. Please try again."),
+        findsOneWidget,
+      );
+      expect(server.posted, isEmpty);
+    });
+
+    testWidgets('extraction failure shows an error banner, never a no-op',
+        (tester) async {
+      final server = _FakeServer();
+      final uploader = DocumentUploader(
+        api: ApiClient(
+          baseUrl: 'https://worker.test',
+          http: MockClient(server.handle),
+          store: store,
+        ),
+        extractor: (bytes) async => throw FormatException('unreadable PDF'),
+      );
+
+      await _pumpLauncher(
+        tester,
+        uploader: uploader,
+        pickFile: () async => _pickedPdf(),
+      );
+      await tester.tap(find.byKey(const Key('open-sheet')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Attach document'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining("Couldn't attach that document"),
+        findsOneWidget,
+      );
+      expect(server.posted, isEmpty);
+    });
+
+    testWidgets('a PDF that extracts to no text shows the empty-text banner',
+        (tester) async {
+      final server = _FakeServer();
+      final uploader = DocumentUploader(
+        api: ApiClient(
+          baseUrl: 'https://worker.test',
+          http: MockClient(server.handle),
+          store: store,
+        ),
+        extractor: (bytes) async => '   \n',
+      );
+
+      await _pumpLauncher(
+        tester,
+        uploader: uploader,
+        pickFile: () async => _pickedPdf(),
+      );
+      await tester.tap(find.byKey(const Key('open-sheet')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Attach document'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text("Couldn't read any text from that file. It may not be a valid PDF."),
+        findsOneWidget,
+      );
+      expect(server.posted, isEmpty);
     });
 
     testWidgets('editor exposes a paperclip that opens the sheet (edit mode only)',

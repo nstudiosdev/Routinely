@@ -1,7 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:syncfusion_flutter_pdf/pdf.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -34,9 +35,9 @@ void main() {
       );
 
   group('DocumentUploader', () {
-    test('extractAndUpload extracts text client-side, then POSTs {filename, text}',
+    test('extractAndUpload extracts text from the picked bytes, then POSTs {filename, text}',
         () async {
-      File? extractedFile;
+      Uint8List? extractedBytes;
       final client = MockClient((request) async {
         expect(request.method, 'POST');
         expect(
@@ -56,18 +57,36 @@ void main() {
 
       final uploader = uploaderWith(
         client,
-        extractor: (file) async {
-          extractedFile = file;
+        extractor: (bytes) async {
+          extractedBytes = bytes;
           return 'CS101: weekly labs due every Friday.';
         },
       );
 
-      // Never read from disk — the extractor is injected, the file is inert.
-      final file = File('/docs/syllabus.pdf');
-      final documentId = await uploader.extractAndUpload(file, 'task-1');
+      // The picker hands over raw bytes — no filesystem path exists on web.
+      final bytes = Uint8List.fromList([1, 2, 3, 4]);
+      final documentId = await uploader.extractAndUpload(bytes, 'task-1', 'syllabus.pdf');
 
       expect(documentId, 'doc-abc');
-      expect(extractedFile, same(file));
+      expect(extractedBytes, same(bytes));
+    });
+
+    test('extractPdfText parses a PDF held purely in memory (web bytes path)',
+        () async {
+      // Build a real PDF from bytes via syncfusion, then re-extract from those
+      // bytes — proving extraction never needs a filesystem File / disk path.
+      final source = PdfDocument();
+      final page = source.pages.add();
+      page.graphics.drawString(
+        'CS101: weekly labs due every Friday.',
+        PdfStandardFont(PdfFontFamily.helvetica, 12),
+      );
+      final saved = await source.save();
+      source.dispose();
+
+      final text = await extractPdfText(Uint8List.fromList(saved));
+
+      expect(text, contains('CS101: weekly labs due every Friday.'));
     });
 
     test('uploadText rejects blank extracted text without hitting the network',
