@@ -29,9 +29,9 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
 | `NIM_API_KEY` | ✅ ready | set in `worker/.dev.vars` |
 | `NIM_MODEL` | ✅ ready | `nvidia/nemotron-3-ultra-550b-a55b` in `.dev.vars`; also the gateway default (`worker/src/ai/gateway.ts:25`, override at `:76`) |
 | `SESSION_SECRET` | ✅ ready | generated, set in `worker/.dev.vars` |
-| `GOOGLE_CLIENT_ID` | ⬜ **PENDING** | key exists in `worker/.dev.vars` but value is **empty** — gates sign-in; create it via §1.2 below |
-| `google-signin-client_id` meta in `app/web/index.html` | ⬜ **MISSING** | `app/web/index.html` has no such tag yet — gates web sign-in; add via §1.3 |
-| Google OAuth consent-screen **test user** | ⬜ pending | app stays in "Testing" publishing status; the signing-in Google account must be added as a test user (§1.2 step 4) |
+| `GOOGLE_CLIENT_ID` | ✅ **set** (user, 2026-12-05) | `155428769557-….apps.googleusercontent.com` in `worker/.dev.vars` (+ client secret stored for reference — worker verifies ID tokens, never exchanges codes) |
+| `google-signin-client_id` meta in `app/web/index.html` | ✅ **added** (controller) | meta tag added to `<head>` — GIS reads it; same ID as worker audience |
+| Google OAuth consent-screen **test user** | ⬜ **confirm** | app stays in "Testing" publishing status; the signing-in Google account must be added as a test user (§1.2 step 4) — **also confirm Authorized JavaScript origins include `http://localhost:8787` and `http://localhost:8080`** |
 | chrome-devtools MCP | ✅ verified launchable | brings its own browser; no Chrome executable needed |
 | Local D1 migrations | ✅ **applied** (controller, 2026-12-05) | `npx wrangler d1 migrations apply routine-db --local` run — 0001 + 0002 verified; tables confirmed (`tasks`, `routines`, `profiles`, `task_documents`, …). Boot-verified: `wrangler dev` up on 8787, all bindings loaded, `GET /api/tasks` → 401 `{"error":"missing bearer token"}` (route alive, auth on) |
 | Flutter toolchain | ✅ ready | prepend `F:\flutter\bin` to `PATH` |
