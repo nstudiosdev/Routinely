@@ -182,7 +182,8 @@ Expired token → `HttpError 401`. Wrong `aud` → 401.
 
 - [ ] **Step 3: Run both test files → FAIL** (`npx vitest run test/auth.test.ts test/cors.test.ts`)
 
-- [ ] **Step 4: Implement** — use `jose` (`createRemoteJWKSet` against `https://www.googleapis.com/oauth2/v1/certs`, in-isolate cache honoring `Cache-Control`, refetch-once on unknown `kid`); `issuer` must accept `accounts.google.com` and `https://accounts.google.com`; `audience = env.GOOGLE_CLIENT_ID`.
+- [ ] **Step 4: Implement** — use `jose` (`createRemoteJWKSet` against `https://www.googleapis.com/oauth2/v3/certs`, in-isolate cache honoring `Cache-Control`, refetch-once on unknown `kid`); `issuer` must accept `accounts.google.com` and `https://accounts.google.com`; `audience = env.GOOGLE_CLIENT_ID`.
+  *(Amended 2026-12-06, controller: the original text said `v1/certs` — wrong; the legacy endpoint serves a `{kid: jwk}` map that jose rejects with `JWKSInvalid`, so every live verification 401'd. Found by the live E2E run, fixed in `feda38a`.)*
 
 - [ ] **Step 5: Run → PASS**; commit `feat: cors middleware and google id token verification with session issuance`
 

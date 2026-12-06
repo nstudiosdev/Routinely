@@ -12,9 +12,9 @@
     "semantic_hash": ""
   },
   "app/pubspec.yaml": {
-    "mtime": 1796361546.2074833,
-    "seen": 1796449974.5442004,
-    "ast_hash": "4abac8b0055e318d5d9bbf9e6221219e",
+    "mtime": 1796468967.476708,
+    "seen": 1796531776.971292,
+    "ast_hash": "ceae4165032225bca32ad0a9439ec544",
     "semantic_hash": ""
   },
   "app/test/widget_test.dart": {
@@ -72,9 +72,9 @@
     "semantic_hash": ""
   },
   "app/web/index.html": {
-    "mtime": 1796360932.6084018,
-    "seen": 1796449974.5442004,
-    "ast_hash": "3e4ff0a2d68887cf81e658b02374dadf",
+    "mtime": 1796465714.9515395,
+    "seen": 1796531776.9808059,
+    "ast_hash": "6d22cd88a01bacf9db6ee8500b23e6e0",
     "semantic_hash": ""
   },
   "docs/specs/2026-12-03-context-routine-creator-design.md": {
@@ -84,9 +84,9 @@
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-03-phase-a-web-foundation.md": {
-    "mtime": 1796270988.5531354,
-    "seen": 1796449974.5442004,
-    "ast_hash": "b7da88f0ab3af01c9cbec08fb16de627",
+    "mtime": 1796531758.1619627,
+    "seen": 1796531776.9808059,
+    "ast_hash": "871b39bde7d3a5628dfb60566d8d2101",
     "semantic_hash": ""
   },
   "app/web/favicon.png": {
@@ -132,9 +132,9 @@
     "semantic_hash": ""
   },
   "app/lib/core/api_client.dart": {
-    "mtime": 1796360932.2487526,
-    "seen": 1796449974.5442004,
-    "ast_hash": "957978696dd4958dbadb3818405c0b0b",
+    "mtime": 1796469141.4148474,
+    "seen": 1796531776.9692936,
+    "ast_hash": "acacccc77ef2bce3ddd84a5d76d1573e",
     "semantic_hash": ""
   },
   "app/lib/core/session_store.dart": {
@@ -156,9 +156,9 @@
     "semantic_hash": ""
   },
   "app/lib/features/auth/login_screen.dart": {
-    "mtime": 1796360932.328812,
-    "seen": 1796449974.5442004,
-    "ast_hash": "efdcd283f51a5bfabaa75cfcb77868d8",
+    "mtime": 1796469317.6426792,
+    "seen": 1796531776.9702916,
+    "ast_hash": "95dc0d9646efaab1b43fd5611b55fc41",
     "semantic_hash": ""
   },
   "app/lib/features/tasks/task_editor.dart": {
@@ -198,9 +198,9 @@
     "semantic_hash": ""
   },
   "worker/src/middleware/auth.ts": {
-    "mtime": 1796360933.505507,
-    "seen": 1796449974.5442004,
-    "ast_hash": "77f1fe0ecd4e33c1abf524200e2a5dc0",
+    "mtime": 1796531334.113614,
+    "seen": 1796531776.9752917,
+    "ast_hash": "43806feb83acae79feefe26741699bef",
     "semantic_hash": ""
   },
   "worker/src/routes/auth.ts": {
@@ -216,15 +216,15 @@
     "semantic_hash": ""
   },
   "worker/test/auth.test.ts": {
-    "mtime": 1796360933.5602214,
-    "seen": 1796449974.5442004,
-    "ast_hash": "7c6a81fca5f0a4db25b6ed374e8b62ab",
+    "mtime": 1796531334.113614,
+    "seen": 1796531776.9762907,
+    "ast_hash": "ae941460b59803bbc709b0c94bdfd4f7",
     "semantic_hash": ""
   },
   "worker/test/auth_route.test.ts": {
-    "mtime": 1796360933.5784981,
-    "seen": 1796449974.5442004,
-    "ast_hash": "86007701df81741bade5519515116afb",
+    "mtime": 1796531334.113614,
+    "seen": 1796531776.9762907,
+    "ast_hash": "c26a64c86b1083bf14cc04e8c28ef0a7",
     "semantic_hash": ""
   },
   "worker/test/cors.test.ts": {
@@ -411,6 +411,24 @@
     "mtime": 1796360936.9594998,
     "seen": 1796449974.5442004,
     "ast_hash": "995aaf0ea0389b4fe9577fc8afb42b01",
+    "semantic_hash": ""
+  },
+  "app/test/web_sign_in_test.dart": {
+    "mtime": 1796468996.6241837,
+    "seen": 1796531776.9732919,
+    "ast_hash": "40d9bd1707348ffb460a8ba0e1302645",
+    "semantic_hash": ""
+  },
+  "docs/checklists/2026-12-03-phase-a-local-web.md": {
+    "mtime": 1796465741.9517753,
+    "seen": 1796531776.9808059,
+    "ast_hash": "234246e615be291cc610e75e8ad18da2",
+    "semantic_hash": ""
+  },
+  "docs/checklists/fixtures/e2e-sample.pdf": {
+    "mtime": 1796451549.085173,
+    "seen": 1796531776.9808059,
+    "ast_hash": "f35d82030b6fe9569529ebf94036a796",
     "semantic_hash": ""
   },
   "worker/package-lock.json": {
