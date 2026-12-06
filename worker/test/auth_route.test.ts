@@ -9,7 +9,7 @@ const SESSION_SECRET = "route-test-session-secret-0123456789";
 const GOOGLE_CLIENT_ID = "route-test-client.apps.googleusercontent.com";
 const env = { SESSION_SECRET, GOOGLE_CLIENT_ID } as unknown as Env;
 
-const JWKS_URL = "https://www.googleapis.com/oauth2/v1/certs";
+const JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 let signingKey: CryptoKey;

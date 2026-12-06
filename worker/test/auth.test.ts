@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
 import {
   type Context,
+  GOOGLE_JWKS_URL,
   HttpError,
   issueSession,
   requireAuth,
@@ -20,7 +21,7 @@ const SESSION_SECRET = "unit-test-session-secret-0123456789";
 const GOOGLE_CLIENT_ID = "unit-test-client.apps.googleusercontent.com";
 const env = { SESSION_SECRET, GOOGLE_CLIENT_ID } as unknown as Env;
 
-const JWKS_URL = "https://www.googleapis.com/oauth2/v1/certs";
+const JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 interface KeyPair {
@@ -94,6 +95,15 @@ async function expect401(promise: Promise<unknown>): Promise<void> {
 function authContext(authorization: string | null): Context {
   return { req: { header: () => authorization }, env };
 }
+
+describe("GOOGLE_JWKS_URL", () => {
+  it("points at the standard JWKS endpoint ({keys:[...]}) that jose requires", () => {
+    // Regression: the legacy oauth2/v1/certs endpoint returns a map
+    // {"<kid>": jwk} instead of a JWKS, so jose's createRemoteJWKSet throws
+    // JWKSInvalid and every live ID-token verification 401s.
+    expect(GOOGLE_JWKS_URL).toBe("https://www.googleapis.com/oauth2/v3/certs");
+  });
+});
 
 describe("verifyGoogleIdToken", () => {
   it("returns the profile for a valid token", async () => {

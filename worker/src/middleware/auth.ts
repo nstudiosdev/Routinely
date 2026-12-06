@@ -37,7 +37,12 @@ export interface Context {
 
 // Google ID token verification -------------------------------------------------
 
-const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v1/certs";
+// Use the STANDARD JWKS endpoint: jose's createRemoteJWKSet requires the
+// standard JWKS shape {"keys": [...]}. The legacy oauth2/v1/certs endpoint
+// returns a map {"<kid>": jwk} instead, which makes jose throw JWKSInvalid
+// ("JSON Web Key Set malformed") before key matching — every verification
+// would then 401.
+export const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 const GOOGLE_ISSUERS = ["accounts.google.com", "https://accounts.google.com"];
 
 // One remote JWKS per isolate: jose caches the fetched keys in-memory
