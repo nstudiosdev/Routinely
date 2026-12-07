@@ -1,0 +1,459 @@
+// Week grid: render, drag, resize, persistence.
+//
+// Data flows server-first: the framework-free controller below loads
+// `GET /api/routines/latest` and persists human edits via
+// `PATCH /api/routines/:id/blocks/:blockId`. Drag/resize previews use the
+// `lib/slots.ts` mirrors of `worker/src/ai/ops.ts`; every edit is optimistic,
+// then reconciled with the response `{ block }`, and rolled back to fetched
+// server truth when the PATCH rejects (stale-version 404/422 — Review
+// Focus #4). Generation arms never blank the page: `none` → GenerateCTA,
+// `needs_questions` → QuestionsPanel, 429/5xx → inline banner (Review
+// Focus #3). `refresh()` re-runs the load — Task 6 calls it after chat
+// `changes`.
+
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import {
+  getLatestRoutine as defaultGetLatest,
+  patchBlock as defaultPatchBlock,
+  type LatestRoutine,
+  type PatchBlockBody,
+} from "../../lib/api-routine.ts";
+import { ApiError } from "../../lib/api.ts";
+import {
+  GRID_MINUTES,
+  WEEK_COLUMN_ORDER,
+  applyDrag,
+  clampResize,
+  clampToDay,
+  snap15,
+  type ResizeEdge,
+  type Span,
+} from "../../lib/slots.ts";
+import { useRoutineRefresh } from "./RefreshProvider.tsx";
+import DayColumn from "./DayColumn.tsx";
+import GenerateCTA from "./GenerateCTA.tsx";
+import QuestionsPanel from "./QuestionsPanel.tsx";
+import RefreshBar from "./RefreshBar.tsx";
+import StatusChip from "./StatusChip.tsx";
+
+export type { RoutineBlock as RoutineBlockView } from "../../lib/api-routine.ts";
+import type { RoutineBlock as RoutineBlockView } from "../../lib/api-routine.ts";
+
+/** GET-latest payload as the grid consumes it (questions arm included). */
+export type LatestRoutinePayload = LatestRoutine;
+
+export type GridStatus = "loading" | "ready" | "empty" | "questions" | "error";
+
+export interface RoutineGridSnapshot {
+  status: GridStatus;
+  routineId: string | null;
+  version: number | null;
+  routineStatus: string | null;
+  blocks: RoutineBlockView[];
+  questions: string[];
+  /** Inline error text — the grid never renders blank or spinner-forever. */
+  banner: string | null;
+  bannerStatus: number | null;
+}
+
+export interface RoutineGridDeps {
+  getLatestRoutine: () => Promise<LatestRoutinePayload>;
+  patchBlock: (
+    routineId: string,
+    blockId: string,
+    body: PatchBlockBody,
+  ) => Promise<{ block: RoutineBlockView }>;
+  notify?: (snapshot: RoutineGridSnapshot) => void;
+}
+
+export const INITIAL_SNAPSHOT: RoutineGridSnapshot = {
+  status: "loading",
+  routineId: null,
+  version: null,
+  routineStatus: null,
+  blocks: [],
+  questions: [],
+  banner: null,
+  bannerStatus: null,
+};
+
+function statusOf(error: unknown): number | null {
+  return error instanceof ApiError ? error.status : null;
+}
+
+function bannerFor(error: unknown, fallback: string): string {
+  const status = statusOf(error);
+  if (status === 429) {
+    return "Rate limited — the assistant is busy. Wait a minute, then try again.";
+  }
+  if (status !== null && status >= 500) {
+    return "Generation failed — please try again.";
+  }
+  if (error instanceof Error && error.message.length > 0) return error.message;
+  return fallback;
+}
+
+function normalizeQuestions(
+  questions: LatestRoutinePayload["questions"],
+): string[] {
+  if (!Array.isArray(questions)) return [];
+  const out: string[] = [];
+  for (const item of questions) {
+    if (typeof item === "string") {
+      if (item.length > 0) out.push(item);
+    } else if (item && typeof item.question === "string" && item.question.length > 0) {
+      out.push(item.question);
+    }
+  }
+  return out;
+}
+
+export interface RoutineGridController {
+  getSnapshot: () => RoutineGridSnapshot;
+  load: () => Promise<void>;
+  /** Re-runs the load — Task 6 calls this after chat `changes`. */
+  refresh: () => Promise<void>;
+  moveBlock: (blockId: string, day: number, startMinutes: number) => Promise<void>;
+  resizeBlock: (
+    blockId: string,
+    edge: ResizeEdge,
+    proposedMinutes: number,
+  ) => Promise<void>;
+  showQuestions: (questions: LatestRoutinePayload["questions"]) => void;
+}
+
+export function createRoutineGridController(
+  deps: RoutineGridDeps,
+): RoutineGridController {
+  let snapshot: RoutineGridSnapshot = { ...INITIAL_SNAPSHOT };
+
+  function emit(next: RoutineGridSnapshot): void {
+    snapshot = next;
+    deps.notify?.(next);
+  }
+
+  async function load(): Promise<void> {
+    emit({ ...snapshot, status: "loading", banner: null, bannerStatus: null });
+    try {
+      const latest = await deps.getLatestRoutine();
+      if (latest.status === "none") {
+        emit({
+          status: "empty",
+          routineId: null,
+          version: null,
+          routineStatus: "none",
+          blocks: [],
+          questions: [],
+          banner: null,
+          bannerStatus: null,
+        });
+        return;
+      }
+      if (latest.status === "needs_questions") {
+        emit({
+          status: "questions",
+          routineId: latest.routineId,
+          version: latest.version,
+          routineStatus: latest.status,
+          blocks: [],
+          questions: normalizeQuestions(latest.questions),
+          banner: null,
+          bannerStatus: null,
+        });
+        return;
+      }
+      emit({
+        status: "ready",
+        routineId: latest.routineId,
+        version: latest.version,
+        routineStatus: latest.status,
+        blocks: latest.blocks,
+        questions: [],
+        banner: null,
+        bannerStatus: null,
+      });
+    } catch (error: unknown) {
+      emit({
+        status: "error",
+        routineId: null,
+        version: null,
+        routineStatus: null,
+        blocks: [],
+        questions: [],
+        banner: bannerFor(error, "Could not load the routine."),
+        bannerStatus: statusOf(error),
+      });
+    }
+  }
+
+  async function persistOptimistic(
+    blockId: string,
+    optimistic: (block: RoutineBlockView) => RoutineBlockView,
+    body: PatchBlockBody,
+  ): Promise<void> {
+    const before = snapshot;
+    if (before.routineId === null) return;
+    const current = before.blocks.find((block) => block.id === blockId);
+    if (!current) return;
+    const previous = before.blocks;
+    emit({
+      ...before,
+      blocks: previous.map((block) =>
+        block.id === blockId ? optimistic(block) : block,
+      ),
+      banner: null,
+      bannerStatus: null,
+    });
+    try {
+      const { block } = await deps.patchBlock(before.routineId, blockId, body);
+      const latest = snapshot;
+      emit({
+        ...latest,
+        blocks: latest.blocks.map((row) => (row.id === blockId ? block : row)),
+        banner: null,
+        bannerStatus: null,
+      });
+    } catch (error: unknown) {
+      // Stale-version write (or any ops 422): roll back to fetched server
+      // truth and surface the error inline — never keep the ghost.
+      const latest = snapshot;
+      emit({
+        ...latest,
+        blocks: previous,
+        banner: bannerFor(error, "Could not save that change."),
+        bannerStatus: statusOf(error),
+      });
+    }
+  }
+
+  async function moveBlock(
+    blockId: string,
+    day: number,
+    startMinutes: number,
+  ): Promise<void> {
+    const current = snapshot.blocks.find((block) => block.id === blockId);
+    if (!current || snapshot.routineId === null) return;
+    const targetDay = Math.min(Math.max(Math.round(day), 0), 6);
+    const duration = Math.max(current.end - current.start, GRID_MINUTES);
+    const targetStart = clampToDay(snap15(startMinutes), duration);
+    await persistOptimistic(
+      blockId,
+      (block) => ({ ...block, day: targetDay, start: targetStart, end: targetStart + duration }),
+      { day: targetDay, startMinutes: targetStart },
+    );
+  }
+
+  async function resizeBlock(
+    blockId: string,
+    edge: ResizeEdge,
+    proposedMinutes: number,
+  ): Promise<void> {
+    const current = snapshot.blocks.find((block) => block.id === blockId);
+    if (!current || snapshot.routineId === null) return;
+    const occupants: Span[] = snapshot.blocks
+      .filter((block) => block.id !== blockId && block.day === current.day)
+      .map((block) => ({ start: block.start, end: block.end }));
+    const clamped = clampResize(
+      edge,
+      proposedMinutes,
+      occupants,
+      { start: current.start, end: current.end },
+    );
+    if (edge === "start") {
+      await persistOptimistic(
+        blockId,
+        (block) => ({ ...block, start: clamped }),
+        { startMinutes: clamped },
+      );
+    } else {
+      await persistOptimistic(
+        blockId,
+        (block) => ({ ...block, end: clamped }),
+        { endMinutes: clamped },
+      );
+    }
+  }
+
+  function showQuestions(questions: LatestRoutinePayload["questions"]): void {
+    emit({
+      ...snapshot,
+      status: "questions",
+      blocks: [],
+      questions: normalizeQuestions(questions),
+      banner: null,
+      bannerStatus: null,
+    });
+  }
+
+  return {
+    getSnapshot: () => snapshot,
+    load,
+    refresh: load,
+    moveBlock,
+    resizeBlock,
+    showQuestions,
+  };
+}
+
+// --- Grid geometry (mockup: 48px hour rows, 15-minute resolution) --------------
+
+export const PX_PER_HOUR = 48;
+export const MIN_PER_PX = 60 / PX_PER_HOUR;
+
+const HOURS = Array.from({ length: 17 }, (_, index) => 7 + index);
+
+function padHour(hour: number): string {
+  return `${String(hour).padStart(2, "0")}:00`;
+}
+
+export interface GridMetrics {
+  toMinutes: (clientY: number) => number;
+  columnIndexAt: (clientX: number) => number;
+}
+
+export function useGridMetrics(
+  gridRef: React.RefObject<HTMLDivElement | null>,
+): GridMetrics {
+  function rect(): DOMRect | null {
+    return gridRef.current?.getBoundingClientRect() ?? null;
+  }
+  return {
+    toMinutes: (clientY: number) => {
+      const box = rect();
+      if (!box || box.height <= 0) return 7 * 60;
+      const ratio = (clientY - box.top) / box.height;
+      return 7 * 60 + ratio * 16 * 60;
+    },
+    columnIndexAt: (clientX: number) => {
+      const box = rect();
+      if (!box || box.width <= 48) return 0;
+      const gutter = 48;
+      const columnWidth = (box.width - gutter) / 7;
+      const index = Math.floor((clientX - box.left - gutter) / columnWidth);
+      return Math.min(Math.max(index, 0), 6);
+    },
+  };
+}
+
+export { applyDrag };
+
+export default function WeekGrid(): React.ReactElement {
+  const { version, refresh } = useRoutineRefresh();
+  const [snapshot, setSnapshot] = useState<RoutineGridSnapshot>({
+    ...INITIAL_SNAPSHOT,
+  });
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const metrics = useGridMetrics(gridRef);
+  const [controller] = useState<RoutineGridController>(() =>
+    createRoutineGridController({
+      getLatestRoutine: defaultGetLatest,
+      patchBlock: defaultPatchBlock,
+      notify: (next) => setSnapshot(next),
+    }),
+  );
+
+  useEffect(() => {
+    void controller.load();
+  }, [version, controller]);
+
+  function columnDay(displayIndex: number): number {
+    return WEEK_COLUMN_ORDER[displayIndex] as number;
+  }
+
+  function handleMove(blockId: string, day: number, startMinutes: number): void {
+    void controller.moveBlock(blockId, day, startMinutes);
+  }
+
+  function handleResize(blockId: string, edge: ResizeEdge, proposed: number): void {
+    void controller.resizeBlock(blockId, edge, proposed);
+  }
+
+  return (
+    <div className="grid-wrap">
+      <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px" }}>
+        <StatusChip status={snapshot.routineStatus} version={snapshot.version} />
+        <div style={{ marginLeft: "auto" }}>
+          <RefreshBar
+            routineId={snapshot.routineId}
+            status={snapshot.routineStatus}
+            onChanged={refresh}
+          />
+        </div>
+      </div>
+      {snapshot.banner ? (
+        <div
+          role="alert"
+          className="add-err"
+          style={{ margin: "0 14px 12px" }}
+        >
+          {snapshot.banner}
+        </div>
+      ) : null}
+      {snapshot.status === "loading" ? (
+        <p className="note" style={{ padding: "0 14px 16px" }}>Loading the week…</p>
+      ) : null}
+      {snapshot.status === "empty" ? (
+        <div style={{ padding: "0 14px 16px" }}>
+          <GenerateCTA onChanged={refresh} onQuestions={controller.showQuestions} />
+        </div>
+      ) : null}
+      {snapshot.status === "questions" ? (
+        <div style={{ padding: "0 14px 16px" }}>
+          <QuestionsPanel
+            questions={snapshot.questions}
+            onChanged={refresh}
+            onQuestions={controller.showQuestions}
+          />
+        </div>
+      ) : null}
+      {snapshot.status === "error" ? (
+        <div style={{ padding: "0 14px 16px" }}>
+          <button className="btn primary" type="button" onClick={refresh}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {snapshot.status === "ready" ? (
+        <div className="grid-scroll">
+          <div className="grid" ref={gridRef}>
+            <div className="corner" />
+            {WEEK_COLUMN_ORDER.map((day, index) => (
+              <DayColumn.Header key={day} day={day} displayIndex={index} />
+            ))}
+            {HOURS.map((hour) => (
+              <div key={hour} className="hour" style={{ gridRow: hour - 7 + 2 }}>
+                {padHour(hour)}
+              </div>
+            ))}
+            {WEEK_COLUMN_ORDER.map((day, index) => (
+              <DayColumn
+                key={day}
+                day={day}
+                displayIndex={index}
+                blocks={snapshot.blocks.filter((block) => block.day === day)}
+                draft={snapshot.routineStatus !== "active"}
+                metrics={metrics}
+                columnDay={columnDay}
+                onMove={handleMove}
+                onResize={handleResize}
+              />
+            ))}
+          </div>
+        </div>
+      ) : null}
+      <div className="legend">
+        <span className="l-ob"><i></i>Obligation</span>
+        <span className="l-hob"><i></i>Hobby</span>
+        <span className="l-draft"><i></i>Proposed</span>
+        <span className="l-off"><i></i>Off-time (immovable)</span>
+        <span style={{ marginLeft: "auto" }}>07:00 – 23:00</span>
+      </div>
+      <p style={{ fontSize: 12.5, color: "var(--muted-fg)", marginTop: 10 }}>
+        Dashed blocks are the assistant&apos;s proposal — send <b>Accept</b> in the
+        chat to lock them in, or <b>Regenerate</b> for a fresh take.
+      </p>
+    </div>
+  );
+}
