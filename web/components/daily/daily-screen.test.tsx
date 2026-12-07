@@ -19,6 +19,7 @@ import {
   type DailyScreenDeps,
   type MilestoneView,
 } from "./MilestoneList.tsx";
+import { provenanceLine } from "./MilestoneRow.tsx";
 
 // Headless daily-screen tests: the day's load/generate-guard contract,
 // optimistic tick + rollback, proof attach, and verbatim provenance are
@@ -176,6 +177,13 @@ describe("daily-screen", () => {
     const screen = createDailyScreenController(deps);
     await screen.load(TODAY);
     expect(screen.getSnapshot().milestones[0]?.source).toBe(source);
+  });
+
+  it("provenance renders single-from (mockup: `by 12:00 · from acceptance criteria`)", () => {
+    expect(provenanceLine("12:00", "from acceptance criteria")).toBe(
+      "by 12:00 · from acceptance criteria",
+    );
+    expect(provenanceLine(null, "from routine block")).toBe("from routine block");
   });
 
   it("malformed-generation 422 → inline error, guard marks attempted (no loop)", async () => {

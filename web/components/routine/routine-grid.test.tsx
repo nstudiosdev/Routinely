@@ -3,6 +3,7 @@
 // type declarations are unavailable to tsc.
 // @ts-expect-error TS2307: see above — the import resolves at test time.
 import { describe, it, expect, vi } from "vitest";
+import { existsSync } from "node:fs";
 import { ApiError } from "../../lib/api.ts";
 import { slotKey } from "../../lib/slots.ts";
 import {
@@ -87,6 +88,10 @@ describe("routine-grid", () => {
     const grid = createRoutineGridController(deps);
     await grid.load();
     expect(grid.getSnapshot().status).toBe("empty");
+  });
+
+  it("routine action bar is gone: RefreshBar module deleted (mockup has no header buttons)", () => {
+    expect(existsSync(new URL("./RefreshBar.tsx", import.meta.url))).toBe(false);
   });
 
   it("needs_questions renders the QuestionsPanel arm (Review Focus #3)", async () => {

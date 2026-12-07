@@ -14,13 +14,31 @@ export default function ChangesBanner({
 }): React.ReactElement | null {
   if (changes.length === 0) return null;
   return (
-    <div role="status" className="chat-changes">
-      <ul>
+    <div
+      role="status"
+      className="note"
+      style={{
+        margin: "0 14px 8px",
+        padding: "10px 12px",
+        border: "1.5px solid var(--border-soft)",
+        borderRadius: "var(--radius)",
+        background: "var(--card)",
+        display: "flex",
+        gap: 10,
+        alignItems: "flex-start",
+      }}
+    >
+      <ul style={{ margin: 0, paddingLeft: 18, flex: 1 }}>
         {changes.map((change, index) => (
           <li key={`${change.tool}-${index}`}>{change.summary}</li>
         ))}
       </ul>
-      <button type="button" onClick={onDismiss} aria-label="Dismiss changes">
+      <button
+        className="btn ghost small"
+        type="button"
+        onClick={onDismiss}
+        aria-label="Dismiss changes"
+      >
         Dismiss
       </button>
     </div>

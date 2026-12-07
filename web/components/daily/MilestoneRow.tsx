@@ -16,12 +16,21 @@ export interface MilestoneRowProps {
   onProofAttached: (id: string, filename: string) => void;
 }
 
+/**
+ * Provenance line for the `.ms-info` span (mockup: `by 12:00 · from
+ * acceptance criteria`). Worker `source` values already carry their own
+ * "from ..." prefix — it renders VERBATIM, never reworded or re-prefixed.
+ */
+export function provenanceLine(dueTime: string | null, source: string): string {
+  const due = dueTime ? `by ${dueTime} · ` : "";
+  return `${due}${source}`;
+}
+
 export default function MilestoneRow({
   milestone,
   onToggle,
   onProofAttached,
 }: MilestoneRowProps): React.ReactElement {
-  const due = milestone.dueTime ? `by ${milestone.dueTime} · ` : "";
   return (
     <div className={milestone.done ? "ms done" : "ms"}>
       <button
@@ -38,7 +47,7 @@ export default function MilestoneRow({
       <div className="ms-info">
         <b>{milestone.title}</b>
         <span>
-          {due}from {milestone.source}
+          {provenanceLine(milestone.dueTime, milestone.source)}
         </span>
         <div className="ms-docs">
           {milestone.documents.map((document) => (

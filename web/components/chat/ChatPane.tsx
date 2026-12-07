@@ -23,6 +23,7 @@ import {
   type SendChatInput,
 } from "../../lib/api-chat.ts";
 import { getSettings } from "../../lib/api-settings.ts";
+import { useAuth, type AuthStatus } from "../../lib/auth-provider.tsx";
 import { useRoutineRefresh } from "../routine/RefreshProvider.tsx";
 import MessageList from "./MessageList.tsx";
 import Composer from "./Composer.tsx";
@@ -158,7 +159,16 @@ export function createChatController(
   };
 }
 
+/**
+ * Prefetch gate: the stored model preference is fetched only when signed in.
+ * Anonymous mounts must make ZERO `getSettings` calls (no 401 console noise).
+ */
+export function shouldSeedModel(status: AuthStatus): boolean {
+  return status === "authenticated";
+}
+
 export default function ChatPane(): React.ReactElement {
+  const { status } = useAuth();
   const { refresh } = useRoutineRefresh();
   const [snapshot, setSnapshot] = useState<ChatPaneSnapshot>(INITIAL_SNAPSHOT);
   const [images, setImages] = useState<ChatImage[]>([]);
@@ -172,7 +182,9 @@ export default function ChatPane(): React.ReactElement {
 
   // The stored model preference seeds the selector; the selector persists
   // later changes via `putSettings` (hours + model merged — Task 9 reuses).
+  // Gated on auth: anonymous mounts skip the fetch entirely.
   useEffect(() => {
+    if (!shouldSeedModel(status)) return;
     let cancelled = false;
     void getSettings().then(
       ({ settings }) => {
@@ -188,7 +200,7 @@ export default function ChatPane(): React.ReactElement {
     return () => {
       cancelled = true;
     };
-  }, [controller]);
+  }, [controller, status]);
 
   async function handleSend(message: string): Promise<void> {
     await controller.send(message, images);
@@ -198,7 +210,14 @@ export default function ChatPane(): React.ReactElement {
 
   return (
     <>
-      <div className="chat-model-row">
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "12px 14px 0",
+        }}
+      >
         <ModelSelector
           value={snapshot.model}
           onSelect={(model) => controller.setModel(model)}

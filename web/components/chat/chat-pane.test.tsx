@@ -5,7 +5,15 @@
 import { describe, it, expect, vi } from "vitest";
 import { ApiError } from "../../lib/api.ts";
 import type { ChatImage, ChatResult } from "../../lib/api-chat.ts";
-import { createChatController } from "./ChatPane.tsx";
+import { createChatController, shouldSeedModel } from "./ChatPane.tsx";
+import { shouldLoadModels } from "./ModelSelector.tsx";
+
+// `next/navigation` is mocked so importing the pane modules never touches the
+// App Router (same precedent as `lib/auth-provider.test.tsx`).
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: () => {} }),
+  usePathname: () => "/routine",
+}));
 
 // Headless chat tests: the pane's send contract (model + capped history,
 // client-side image limits before network, changes → refresh, 429 inline) is
@@ -109,6 +117,13 @@ describe("chat-pane", () => {
     const chat = createChatController(deps, MODEL_ID);
     await chat.send("hello");
     expect(deps.refresh).not.toHaveBeenCalled();
+  });
+
+  it("anonymous mount makes zero prefetch calls; authenticated still seeds", () => {
+    expect(shouldSeedModel("anonymous")).toBe(false);
+    expect(shouldLoadModels("anonymous")).toBe(false);
+    expect(shouldSeedModel("authenticated")).toBe(true);
+    expect(shouldLoadModels("authenticated")).toBe(true);
   });
 
   it("429 renders an inline error and the composer stays enabled after", async () => {

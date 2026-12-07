@@ -39,7 +39,10 @@ export default function ImageAttach({
   }
 
   return (
-    <div className="image-attach">
+    <div
+      className="note"
+      style={{ margin: "0 14px 8px", display: "flex", flexDirection: "column", gap: 6 }}
+    >
       <input
         ref={inputRef}
         type="file"
@@ -54,6 +57,7 @@ export default function ImageAttach({
         }}
       />
       <button
+        className="btn ghost small"
         type="button"
         disabled={disabled}
         aria-label="Attach images"
@@ -62,11 +66,12 @@ export default function ImageAttach({
         Attach images ({images.length})
       </button>
       {images.length > 0 ? (
-        <ul>
+        <ul style={{ margin: 0, paddingLeft: 18 }}>
           {images.map((image, index) => (
             <li key={`${image.mimeType}-${index}`}>
-              image {index + 1}
+              image {index + 1}{" "}
               <button
+                className="btn ghost small"
                 type="button"
                 disabled={disabled}
                 aria-label={`Remove image ${index + 1}`}

@@ -35,7 +35,6 @@ import { useRoutineRefresh } from "./RefreshProvider.tsx";
 import DayColumn from "./DayColumn.tsx";
 import GenerateCTA from "./GenerateCTA.tsx";
 import QuestionsPanel from "./QuestionsPanel.tsx";
-import RefreshBar from "./RefreshBar.tsx";
 import StatusChip from "./StatusChip.tsx";
 
 export type { RoutineBlock as RoutineBlockView } from "../../lib/api-routine.ts";
@@ -372,15 +371,8 @@ export default function WeekGrid(): React.ReactElement {
 
   return (
     <div className="grid-wrap">
-      <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px" }}>
+      <div style={{ padding: "12px 14px 0" }}>
         <StatusChip status={snapshot.routineStatus} version={snapshot.version} />
-        <div style={{ marginLeft: "auto" }}>
-          <RefreshBar
-            routineId={snapshot.routineId}
-            status={snapshot.routineStatus}
-            onChanged={refresh}
-          />
-        </div>
       </div>
       {snapshot.banner ? (
         <div
