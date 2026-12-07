@@ -836,3 +836,36 @@ export async function listMilestoneDocuments(
     createdAt: row.created_at,
   }));
 }
+
+/** One row per proof document of a single calendar day (plan Task 3). */
+export interface MilestoneDocumentRef {
+  milestoneId: string;
+  id: string;
+  filename: string;
+}
+
+/**
+ * Every proof document of one day, joined to its milestone — the single
+ * grouped follow-up `GET /api/milestones?day=` uses to inline documents
+ * without an N+1 (one query for the whole list, not one per milestone).
+ * The document id is the row's stable `rowid`, as `listMilestoneDocuments`
+ * reads it.
+ */
+export async function listMilestoneDocumentsForDay(
+  env: Env,
+  day: string,
+): Promise<MilestoneDocumentRef[]> {
+  const rows = await env.DB.prepare(
+    `SELECT CAST(d.rowid AS TEXT) AS id, d.filename, m.id AS milestone_id
+     FROM milestone_documents d
+     JOIN milestones m ON m.id = d.milestone_id
+     WHERE m.day = ? ORDER BY d.rowid`,
+  )
+    .bind(day)
+    .all<{ id: string; filename: string; milestone_id: string }>();
+  return rows.results.map((row) => ({
+    milestoneId: row.milestone_id,
+    id: row.id,
+    filename: row.filename,
+  }));
+}

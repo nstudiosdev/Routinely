@@ -2,6 +2,7 @@ import type { Env } from "./env";
 import { HttpError } from "./middleware/auth";
 import { handleAuthSession } from "./routes/auth";
 import { handleDocuments, DOCUMENTS_PATH } from "./routes/documents";
+import { handleMilestones } from "./routes/milestones";
 import { handleOfftimes } from "./routes/offtimes";
 import { handleRoutines, ROUTINES_PATH } from "./routes/routines";
 import { handleSettings } from "./routes/settings";
@@ -79,6 +80,13 @@ export default {
         // Off-timings CRUD (fixed events) — plan Task 2, before the tasks
         // catch-all below.
         response = await handleOfftimes(request, env);
+      } else if (
+        url.pathname === "/api/milestones" ||
+        url.pathname.startsWith("/api/milestones/")
+      ) {
+        // Daily milestones (list / tick / proof documents) — plan Task 3,
+        // before the tasks catch-all below.
+        response = await handleMilestones(request, env);
       } else if (
         url.pathname === "/api/tasks" ||
         url.pathname.startsWith("/api/tasks/")
