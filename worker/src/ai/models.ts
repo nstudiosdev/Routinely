@@ -12,9 +12,12 @@ export interface ModelSpec {
 // Registry ---------------------------------------------------------------------
 
 /**
- * Code-level allowlist (spec §3.2): the six text candidates from the bake-off
- * catalog (spec §5) plus the vision model. No free-form model string ever
- * reaches NIM — `resolveModel` rejects anything absent here with 422.
+ * Code-level allowlist (spec §3.2): the nemotron-only candidate set confirmed
+ * by the 2026-12-07 live probe — four text models plus the vision model.
+ * Non-nemotron candidates (gemma/mistral/glm) are dead on this account and
+ * were dropped by the user-approved Task 6.5 amendment. No free-form model
+ * string ever reaches NIM — `resolveModel` rejects anything absent here with
+ * 422.
  */
 export const REGISTRY: readonly ModelSpec[] = [
   {
@@ -33,18 +36,8 @@ export const REGISTRY: readonly ModelSpec[] = [
     kind: "text",
   },
   {
-    id: "google/gemma-3-12b-it",
-    label: "Gemma 3 12B",
-    kind: "text",
-  },
-  {
-    id: "mistralai/mistral-large-4-1t-a52b",
-    label: "Mistral Large 4 1T",
-    kind: "text",
-  },
-  {
-    id: "z-ai/glm-5.3-flash",
-    label: "GLM 5.3 Flash",
+    id: "nvidia/nemotron-3.5-bolt-e4b",
+    label: "Nemotron 3.5 Bolt",
     kind: "text",
   },
   {

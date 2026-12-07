@@ -94,18 +94,20 @@ beforeEach(async () => {
 });
 
 describe("POST /api/routines/generate — client model selection (Task 6)", () => {
-  it('generate with model: "google/gemma-3-12b-it" → gateway received that exact id', async () => {
+  it('generate with model: "nvidia/nemotron-3.5-bolt-e4b" → gateway received that exact id', async () => {
     const taskId = await createTask("Learn guitar");
     callModelMock.mockResolvedValue(blocksJson(taskId));
 
     const generated = await post("/api/routines/generate", {
-      body: { model: "google/gemma-3-12b-it" },
+      body: { model: "nvidia/nemotron-3.5-bolt-e4b" },
     });
 
     expect(generated.status).toBe(200);
     expect(generated.body.status).toBe("draft");
     expect(callModelMock).toHaveBeenCalledTimes(1);
-    expect(callModelMock.mock.calls[0][0].model).toBe("google/gemma-3-12b-it");
+    expect(callModelMock.mock.calls[0][0].model).toBe(
+      "nvidia/nemotron-3.5-bolt-e4b",
+    );
   });
 
   it('generate with model: "evil/x" → 422 AND the gateway is never called', async () => {
@@ -137,5 +139,28 @@ describe("POST /api/routines/generate — client model selection (Task 6)", () =
     // Absent `model` must NOT resolve to the registry default id — the
     // gateway applies its own default (ModelRequest.model stays undefined).
     expect(callModelMock.mock.calls[0][0].model).toBeUndefined();
+  });
+
+  // Task 6.5 (reviewer-flagged gap): regenerate threads `model` the same way
+  // generate does — the path existed since Task 6 but had no test here.
+  it('regenerate with model: "nvidia/nemotron-3.5-bolt-e4b" → gateway received that exact id', async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(blocksJson(taskId));
+
+    const first = await post("/api/routines/generate");
+    expect(first.status).toBe(200);
+    const firstId = first.body.routineId as string;
+
+    const regenerated = await post(`/api/routines/${firstId}/regenerate`, {
+      body: { model: "nvidia/nemotron-3.5-bolt-e4b" },
+    });
+
+    expect(regenerated.status).toBe(200);
+    expect(regenerated.body.status).toBe("draft");
+    // 1 call for the initial generate (default path) + 1 for the regenerate.
+    expect(callModelMock).toHaveBeenCalledTimes(2);
+    expect(callModelMock.mock.calls[1][0].model).toBe(
+      "nvidia/nemotron-3.5-bolt-e4b",
+    );
   });
 });

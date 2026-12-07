@@ -96,9 +96,11 @@ describe("model registry", () => {
     expect(REGISTRY).toContain(spec);
   });
 
-  it('resolveModel("google/gemma-3-12b-it") → that spec', () => {
-    const spec = resolveModel("google/gemma-3-12b-it");
-    expect(spec.id).toBe("google/gemma-3-12b-it");
+  // Task 6.5: nemotron-only registry — gemma/mistral/glm are dead (probe
+  // evidence in the ledger); `bolt` is the added nemotron text candidate.
+  it('resolveModel("nvidia/nemotron-3.5-bolt-e4b") → that spec', () => {
+    const spec = resolveModel("nvidia/nemotron-3.5-bolt-e4b");
+    expect(spec.id).toBe("nvidia/nemotron-3.5-bolt-e4b");
     expect(spec.kind).toBe("text");
     expect(spec.label.length).toBeGreaterThan(0);
   });
@@ -121,7 +123,7 @@ describe("settings model round-trip", () => {
     const put = await putSettings({
       availableHoursStart: "07:00",
       availableHoursEnd: "23:00",
-      model: "google/gemma-3-12b-it",
+      model: "nvidia/nemotron-3.5-bolt-e4b",
     });
     expect(put.status).toBe(200);
 
@@ -129,7 +131,7 @@ describe("settings model round-trip", () => {
     expect(get.status).toBe(200);
     expect(get.body.settings.availableHoursStart).toBe("07:00");
     expect(get.body.settings.availableHoursEnd).toBe("23:00");
-    expect(get.body.settings.model).toBe("google/gemma-3-12b-it");
+    expect(get.body.settings.model).toBe("nvidia/nemotron-3.5-bolt-e4b");
   });
 
   it("PUT hours-only → existing model preserved (merge)", async () => {
@@ -137,7 +139,7 @@ describe("settings model round-trip", () => {
     const seed = await putSettings({
       availableHoursStart: "07:00",
       availableHoursEnd: "23:00",
-      model: "google/gemma-3-12b-it",
+      model: "nvidia/nemotron-3.5-bolt-e4b",
     });
     expect(seed.status).toBe(200);
 
@@ -150,7 +152,7 @@ describe("settings model round-trip", () => {
 
     const get = await getSettings();
     expect(get.status).toBe(200);
-    expect(get.body.settings.model).toBe("google/gemma-3-12b-it");
+    expect(get.body.settings.model).toBe("nvidia/nemotron-3.5-bolt-e4b");
     expect(get.body.settings.availableHoursStart).toBe("08:00");
     expect(get.body.settings.availableHoursEnd).toBe("22:00");
   });

@@ -94,3 +94,30 @@ corrected harness records such failures as ordinary failed runs instead.
 
 `nvidia/nemotron-3.5-super-vl-120b-a12b` **passes** (1.95 s) → the vision
 slot in `worker/src/ai/models.ts` is gated as confirmed.
+
+## Addendum — live registry probe (2026-12-07, Task 6.5)
+
+A follow-up live probe (evidence: session ledger entry "2026-12-07 nemotron
+probe"; see also plan Task 6.5) re-checked account-level availability before
+the registry was amended to **nemotron-only** (user ruling):
+
+| check | result |
+|---|---|
+| `GET /v1/models` | 9 nemotron models listed |
+| all general-purpose **nemotron** chat models, test-called each | **respond** on this account |
+| `nvidia/nemotron-3.5-bolt-e4b` | **active** — was missing from the registry → **added** |
+| `google/gemma-3-12b-it` | **404 ×2** (chat route dead for this account) |
+| `mistralai/mistral-large-4-1t-a52b` | **300 s timeout ×2** (trivial prompt) |
+| `z-ai/glm-5.3-flash` | **300 s timeout ×2** (trivial prompt) |
+
+Notes:
+
+- The three dead entries are exactly the non-nemotron candidates — consistent
+  with the bake-off table above (0/2 each).
+- **Non-chat endpoints 404 by design:** `embed` / `content-safety` (and other
+  non-chat routes) return 404 for models that only serve chat — this is
+  expected API behavior, not an availability finding, and is not evidence for
+  or against a candidate.
+- Registry outcome: five entries (ultra stays the **default** — bake-off
+  winner; lightning, nano, bolt text; super-vl vision). Spec §5 records the
+  same amendment.

@@ -78,6 +78,12 @@ The AI gets **all user capabilities as tools** (spec: "the AI can make changes t
 - Vision slot **confirmed**: `nvidia/nemotron-3.5-super-vl-120b-a12b` described the deterministic 64×64 red test PNG in 1.95 s ("…bright red color…").
 - The winner is the incumbent, so `DEFAULT_MODEL` in `worker/src/ai/gateway.ts` is unchanged (already `nvidia/nemotron-3-ultra-550b-a55b`).
 
+**Registry amendment — nemotron-only (Task 6.5, user-approved 2026-12-07):**
+- **Candidate list after the amendment (5):** `nvidia/nemotron-3-ultra-550b-a55b` (text, **remains the default** — bake-off winner), `nvidia/nemotron-3.5-lightning-30b-a3b` (text), `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (text), `nvidia/nemotron-3.5-bolt-e4b` (text, **added** — active on the account and previously missing from the registry), `nvidia/nemotron-3.5-super-vl-120b-a12b` (vision, unchanged).
+- **Dead entries removed:** `google/gemma-3-12b-it` (chat route 404 ×2 on live probe), `mistralai/mistral-large-4-1t-a52b` and `z-ai/glm-5.3-flash` (300 s timeout ×2 each on a trivial prompt). All three are non-nemotron.
+- **Probe date:** 2026-12-07 (`GET /v1/models` → 9 nemotron models, each general-purpose nemotron chat model test-called and responding; evidence in the session ledger's 2026-12-07 nemotron probe entry; addendum in `docs/designs/2026-12-07-model-bakeoff.md`).
+- `DEFAULT_MODEL_ID` stays `nvidia/nemotron-3-ultra-550b-a55b` — no logic change beyond the candidate set.
+
 ## 6. Testing doctrine — important tests only
 
 New unit tests limited to: chat route (mocked gateway: bounded tool loop, allowlist rejection, fencing), milestones routes, off-timings routes, model preference round-trip. Existing 99 tests stay green. No coverage targets, no mock gold-plating.
