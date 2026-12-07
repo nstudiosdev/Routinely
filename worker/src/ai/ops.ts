@@ -1,6 +1,6 @@
 import type { Env } from "../env";
 import { HttpError } from "../middleware/auth";
-import { daysOfRecurRule } from "../routes/routines";
+import { daysOfRecurRule } from "../validate/rules";
 import {
   listFixedEvents,
   updateScheduleBlock,

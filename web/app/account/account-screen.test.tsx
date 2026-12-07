@@ -3,7 +3,7 @@
 // type declarations are unavailable to tsc.
 // @ts-expect-error TS2307: see above — the import resolves at test time.
 import { describe, it, expect, vi } from "vitest";
-import { createAccountController } from "./page.tsx";
+import { createAccountController } from "./account-screen.tsx";
 
 // Headless account-screen tests: the screen's contract (identity from auth,
 // hours pre-filled from `getSettings`, save → `putSettings`, logout → sign

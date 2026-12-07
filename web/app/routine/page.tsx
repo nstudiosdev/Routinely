@@ -1,18 +1,14 @@
-// Routine review screen: the week grid under the refresh bus.
-// The single RefreshProvider lives in `app/layout.tsx` (Task 6) so the chat
-// pane's `refresh()` after `changes` refetches this grid.
+// Server wrapper (Task 12-E): `instant` cannot be exported from a Client
+// Component module, so the client UI lives in `./routine.tsx` and this page
+// owns the validation config. `RequireAuth` (root layout) renders no page
+// segment during prerender for anonymous sessions, so instant-navigation
+// validation cannot run here (dev-only "Dropped segment" insight) — opt out.
+// No visual/behavior change.
+// See `node_modules/next/dist/docs/messages/instant-unrendered-segment.md`.
+import RoutinePage from "./routine.tsx";
 
-"use client";
+export const instant = false;
 
-import WeekGrid from "../../components/routine/WeekGrid.tsx";
-
-export default function RoutinePage(): React.ReactElement {
-  return (
-    <div className="view">
-      <div className="page-head">
-        <h2>Routine review</h2>
-      </div>
-      <WeekGrid />
-    </div>
-  );
+export default function Page(): React.ReactElement {
+  return <RoutinePage />;
 }

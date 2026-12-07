@@ -8,6 +8,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { HttpError, issueSession } from "../src/middleware/auth";
 import type { Env } from "../src/env";
 import { DEFAULT_MODEL_ID, REGISTRY, resolveModel } from "../src/ai/models";
+import { DEFAULT_MODEL } from "../src/ai/gateway";
 
 // Model registry + settings `model` preference (Task 4) — route harness same
 // pattern as settings_routes.test.ts; registry assertions are plain unit tests.
@@ -115,6 +116,13 @@ describe("model registry", () => {
     expect(caught).toBeInstanceOf(HttpError);
     expect((caught as HttpError).status).toBe(422);
     expect((caught as HttpError).message).toBe("unknown model");
+  });
+
+  // Task 12-D: the gateway chokepoint keeps its own DEFAULT_MODEL while
+  // models.ts drives the settings preference — a future bake-off winner must
+  // replace BOTH. Fails loudly on desync.
+  it("gateway DEFAULT_MODEL stays in sync with the registry DEFAULT_MODEL_ID", () => {
+    expect(DEFAULT_MODEL).toBe(DEFAULT_MODEL_ID);
   });
 });
 

@@ -1,4 +1,5 @@
 import type { Env } from "../env";
+import { HttpError } from "../middleware/auth";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -10,6 +11,12 @@ export interface ModelRequest {
   cacheKey?: string;
   model?: string;
   maxTokens?: number;
+  /**
+   * Upstream timeout override (ms). Production calls use GATEWAY_TIMEOUT_MS;
+   * tests inject a millisecond-scale value so the timeout path runs in ms,
+   * never minutes.
+   */
+  timeoutMs?: number;
 }
 
 export class RateLimitedError extends Error {}
@@ -22,9 +29,17 @@ export class RateLimitedError extends Error {}
 const NIM_URL = "https://integrate.api.nvidia.com/v1/chat/completions";
 // Default model for the chokepoint. User directive (2026-12-05): the NVIDIA
 // nemotron model from the local .env file; overridable per-deploy via env.NIM_MODEL.
-const DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
+export const DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b";
 const RATE_LIMIT_PER_MINUTE = 40;
 const CACHE_TTL_SECONDS = 300;
+
+// Upstream timeout (120 000 ms): a hung NIM call must never hang the worker
+// (proven live: a 120 s+ hang with zero log). No spec caps this — 120 s is a
+// generous upper bound above the slowest successful bake-off generation calls,
+// so legitimate slow completions finish while a dead upstream always surfaces
+// as a 502 instead of an unlogged hang. Per-request `ModelRequest.timeoutMs`
+// overrides this (tests inject milliseconds).
+const GATEWAY_TIMEOUT_MS = 120_000;
 
 // Local token bucket: epoch-minute -> call timestamps within that minute.
 // In-isolate Map by design (dev path; prod additionally has the gateway limit).
@@ -42,6 +57,34 @@ function takePermit(now: number): void {
   }
   window.push(now);
   buckets.set(minute, window);
+}
+
+/**
+ * Single upstream attempt with a hard timeout. On expiry the runtime aborts
+ * the fetch (AbortError) and this throws `HttpError(502, "model gateway
+ * timeout")` — 502 = upstream failure, matching the routes' existing 502
+ * `generation_failed` convention for upstream failures. Any other fetch
+ * rejection (network error, mocked rejection) propagates unchanged.
+ */
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (error) {
+    // Name check (not instanceof): the abort reason crosses runtime realms in
+    // tests and mocks, where instanceof DOMException may not hold.
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      (error as { name?: unknown }).name === "AbortError"
+    ) {
+      throw new HttpError(502, "model gateway timeout");
+    }
+    throw error;
+  }
 }
 
 export async function callModel(req: ModelRequest, env: Env): Promise<string> {
@@ -78,11 +121,15 @@ export async function callModel(req: ModelRequest, env: Env): Promise<string> {
     ...(req.maxTokens !== undefined && { max_tokens: req.maxTokens }),
   });
 
-  const response = await fetch(env.AI_GATEWAY_URL ?? NIM_URL, {
-    method: "POST",
-    headers,
-    body,
-  });
+  const response = await fetchWithTimeout(
+    env.AI_GATEWAY_URL ?? NIM_URL,
+    {
+      method: "POST",
+      headers,
+      body,
+    },
+    req.timeoutMs ?? GATEWAY_TIMEOUT_MS,
+  );
 
   // 4. Upstream 429 → RateLimitedError. Exactly one attempt, no retry.
   if (response.status === 429) {

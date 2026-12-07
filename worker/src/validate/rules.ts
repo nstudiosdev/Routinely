@@ -34,6 +34,49 @@ export const DAY_OF_WEEK_LABELS = [
 export const MIN_DAY_OF_WEEK = 0;
 export const MAX_DAY_OF_WEEK = DAY_OF_WEEK_LABELS.length - 1; // 6
 
+// Day encoding — DERIVED, never restated (controller ruling: the 0–6
+// convention lives only in this file). Reorder DAY_OF_WEEK_LABELS once and
+// every consumer below follows: the full day set, the RRULE code→index
+// mapping, and the prompt labels all read from that single source.
+// (Moved here from routes/routines.ts in Task 12 so routes/context/ops all
+// read from the single source of truth instead of importing from a route.)
+
+/** Every valid day number, derived from the shared labels array. */
+const ALL_DAYS: number[] = DAY_OF_WEEK_LABELS.map((_, index) => index);
+
+/**
+ * RRULE two-letter weekday codes in label order: Sunday → "SU", … "SA".
+ * Derived from the label's first two letters, so the code↔index mapping can
+ * never drift from DAY_OF_WEEK_LABELS.
+ */
+export const RRULE_WEEKDAY_CODES: readonly string[] = DAY_OF_WEEK_LABELS.map(
+  (label) => label.slice(0, 2).toUpperCase(),
+);
+
+const RRULE_WEEKDAYS: Record<string, number> = Object.fromEntries(
+  RRULE_WEEKDAY_CODES.map((code, day) => [code, day]),
+);
+
+/**
+ * Maps `fixed_events.recur_rule` to weekday numbers for `validateRoutine` —
+ * RRULE parsing is deliberately out of scope for the rules module, so the
+ * caller does it. Bounded and deterministic: only BYDAY is read (no
+ * evaluation); a rule without a readable BYDAY is treated as recurring every
+ * day, which is the conservative choice for collision checks.
+ */
+export function daysOfRecurRule(recurRule: string): number[] {
+  const match = /BYDAY=([A-Za-z,]+)/i.exec(recurRule);
+  if (match === null) return [...ALL_DAYS];
+  const days = new Set<number>();
+  for (const token of match[1].split(",")) {
+    // Strip an optional interval prefix ("2MO", "-1FR") — day granularity only.
+    const code = /^(?:-?\d+)?([A-Za-z]{2})$/.exec(token.trim())?.[1]?.toUpperCase();
+    const day = code !== undefined ? RRULE_WEEKDAYS[code] : undefined;
+    if (day !== undefined) days.add(day);
+  }
+  return days.size > 0 ? [...days] : [...ALL_DAYS];
+}
+
 export interface Violation {
   rule: ViolationRule;
   blockId: string;

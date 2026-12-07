@@ -9,7 +9,7 @@ import {
   type FixedEventRecord,
 } from "../db/queries";
 import type { Session } from "../middleware/auth";
-import { daysOfRecurRule } from "../routes/routines";
+import { daysOfRecurRule } from "../validate/rules";
 import type { GenerationContext as PromptGenerationContext } from "./prompts";
 import type { FixedEvent, UserSettings } from "../validate/rules";
 
@@ -18,9 +18,8 @@ import type { FixedEvent, UserSettings } from "../validate/rules";
 // The context-assembly half of the generation flow, moved VERBATIM out of
 // `routes/routines.ts` so the chat route (and Task 9's milestone generation)
 // can inject the same fenced snapshot without duplicating the queries. The
-// day-encoding block itself stays in `routes/routines.ts` (controller ruling:
-// the 0 = Sunday … 6 = Saturday convention lives only in `validate/rules.ts`,
-// reached through `daysOfRecurRule`).
+// day-encoding helpers come from `validate/rules.ts` (the 0 = Sunday … 6 =
+// Saturday convention lives only there), reached through `daysOfRecurRule`.
 
 /** How many `replan_feedback` reasons are embedded in the prompt (last N). */
 export const REPLAN_FEEDBACK_LIMIT = 10;

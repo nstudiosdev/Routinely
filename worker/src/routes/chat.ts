@@ -25,7 +25,7 @@ import {
 } from "../db/queries";
 import { DAY_OF_WEEK_LABELS } from "../validate/rules";
 import { HttpError, requireAuth, type Context, type Session } from "../middleware/auth";
-import { handleRoutines } from "./routines";
+import { acceptVersion, regenerateRoutine } from "./routines";
 
 // Chat route (plan Task 8, spec §3.1) -----------------------------------------
 //
@@ -202,6 +202,8 @@ async function invokeModel(req: ModelRequest, env: Env): Promise<string> {
     return await callModel(req, env);
   } catch (error) {
     if (error instanceof RateLimitedError) throw new HttpError(429, "rate_limited");
+    // Same passthrough as routes/routines.ts: the gateway timeout keeps its 502.
+    if (error instanceof HttpError) throw error;
     throw new HttpError(502, "chat_failed");
   }
 }
@@ -269,8 +271,6 @@ interface ToolOutcome {
 interface ToolContext {
   env: Env;
   session: Session;
-  /** The inbound request — carries the Authorization header for route re-entry. */
-  request: Request;
 }
 
 function ok(result: Record<string, unknown>, summary: string): ToolOutcome {
@@ -291,36 +291,13 @@ async function latestRoutine(env: Env): Promise<{ id: string; version: number }>
 }
 
 /**
- * Re-enters the existing routine service functions (`routes/routines.ts`) with
- * a synthetic POST carrying the caller's own session — the chat tools call the
- * SAME code paths as `POST /api/routines/:id/regenerate` / `…/accept`, with no
- * second implementation of the generation or versioning rules.
+ * Direct calls into the exported routine service functions
+ * (`routes/routines.ts`) — the chat tools run the SAME code paths as
+ * `POST /api/routines/:id/regenerate` / `…/accept`, with the caller's own
+ * session and no second implementation of the generation or versioning rules.
+ * (Task 12: replaced the synthetic-`Request` re-entry through
+ * `handleRoutines`; the session scoping and responses are unchanged.)
  */
-async function callRoutineRoute(
-  ctx: ToolContext,
-  path: string,
-): Promise<Record<string, unknown>> {
-  const headers = new Headers({ "content-type": "application/json" });
-  const authorization = ctx.request.headers.get("Authorization");
-  if (authorization !== null) headers.set("Authorization", authorization);
-
-  const response = await handleRoutines(
-    new Request(`https://chat.local${path}`, {
-      method: "POST",
-      headers,
-      body: "{}",
-    }),
-    ctx.env,
-  );
-  if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as {
-      error?: string;
-    } | null;
-    throw new HttpError(response.status, payload?.error ?? "routine operation failed");
-  }
-  if (response.status === 204) return {};
-  return (await response.json()) as Record<string, unknown>;
-}
 
 /**
  * The complete tool table (plan Task 8): every user capability the spec
@@ -366,10 +343,13 @@ async function runTool(
     }
     case "regenerate_routine": {
       const routine = await latestRoutine(env);
-      const body = await callRoutineRoute(
-        ctx,
-        `/api/routines/${routine.id}/regenerate`,
-      );
+      // Same shape as the re-entry's parsed body: no answers, no model
+      // preference — the gateway applies its own default.
+      const response = await regenerateRoutine(env, session, routine.id, {
+        answers: [],
+        model: undefined,
+      });
+      const body = (await response.json()) as Record<string, unknown>;
       const version = typeof body.version === "number" ? body.version : routine.version;
       return ok(
         {
@@ -382,7 +362,7 @@ async function runTool(
     }
     case "accept_routine": {
       const routine = await latestRoutine(env);
-      await callRoutineRoute(ctx, `/api/routines/${routine.id}/accept`);
+      await acceptVersion(env, routine.id);
       return ok(
         { routineId: routine.id, version: routine.version, status: "active" },
         `accepted routine version ${routine.version}`,
@@ -641,7 +621,6 @@ export async function handleChat(request: Request, env: Env): Promise<Response> 
   const { reply, changes } = await runToolLoop(messages, model, {
     env,
     session,
-    request,
   });
   return Response.json({ reply, changes });
 }

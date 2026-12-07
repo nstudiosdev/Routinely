@@ -21,7 +21,6 @@ import {
 import { moveBlock, resizeBlock } from "../ai/ops";
 import { runValidationLoop, type FixLoopResult } from "../validate/fixer";
 import {
-  DAY_OF_WEEK_LABELS,
   MAX_DAY_OF_WEEK,
   MIN_DAY_OF_WEEK,
   validateRoutine,
@@ -149,6 +148,9 @@ async function invokeModel(req: ModelRequest, env: Env): Promise<string> {
     return await callModel(req, env);
   } catch (error) {
     if (error instanceof RateLimitedError) throw new HttpError(429, "rate_limited");
+    // The gateway's own HttpError (the 502 upstream timeout) passes through
+    // with its status/message intact — only non-HTTP failures map here.
+    if (error instanceof HttpError) throw error;
     throw new HttpError(502, "generation_failed");
   }
 }
@@ -172,49 +174,10 @@ async function invokeFixLoop(
     return await runValidationLoop(blocks, fixed, tasks, settings, env, model);
   } catch (error) {
     if (error instanceof RateLimitedError) throw new HttpError(429, "rate_limited");
+    // Same passthrough as invokeModel: the gateway timeout keeps its 502.
+    if (error instanceof HttpError) throw error;
     throw new HttpError(502, "generation_failed");
   }
-}
-
-// Day encoding — DERIVED, never restated (controller ruling: the 0–6
-// convention lives only in validate/rules.ts). Reorder DAY_OF_WEEK_LABELS
-// once and every code below follows: the full day set, the RRULE code→index
-// mapping, and the prompt labels all read from that single source.
-
-/** Every valid day number, derived from the shared labels array. */
-const ALL_DAYS: number[] = DAY_OF_WEEK_LABELS.map((_, index) => index);
-
-/**
- * RRULE two-letter weekday codes in label order: Sunday → "SU", … "SA".
- * Derived from the label's first two letters, so the code↔index mapping can
- * never drift from DAY_OF_WEEK_LABELS.
- */
-export const RRULE_WEEKDAY_CODES: readonly string[] = DAY_OF_WEEK_LABELS.map(
-  (label) => label.slice(0, 2).toUpperCase(),
-);
-
-const RRULE_WEEKDAYS: Record<string, number> = Object.fromEntries(
-  RRULE_WEEKDAY_CODES.map((code, day) => [code, day]),
-);
-
-/**
- * Maps `fixed_events.recur_rule` to weekday numbers for `validateRoutine` —
- * RRULE parsing is deliberately out of scope for the rules module, so the
- * caller does it. Bounded and deterministic: only BYDAY is read (no
- * evaluation); a rule without a readable BYDAY is treated as recurring every
- * day, which is the conservative choice for collision checks.
- */
-export function daysOfRecurRule(recurRule: string): number[] {
-  const match = /BYDAY=([A-Za-z,]+)/i.exec(recurRule);
-  if (match === null) return [...ALL_DAYS];
-  const days = new Set<number>();
-  for (const token of match[1].split(",")) {
-    // Strip an optional interval prefix ("2MO", "-1FR") — day granularity only.
-    const code = /^(?:-?\d+)?([A-Za-z]{2})$/.exec(token.trim())?.[1]?.toUpperCase();
-    const day = code !== undefined ? RRULE_WEEKDAYS[code] : undefined;
-    if (day !== undefined) days.add(day);
-  }
-  return days.size > 0 ? [...days] : [...ALL_DAYS];
 }
 
 // Generation flow -------------------------------------------------------------
@@ -231,6 +194,17 @@ interface GenerationOptions {
    * `undefined` = no preference — the `ModelRequest.model` field then stays
    * `undefined` and the gateway applies its own default.
    */
+  model?: string;
+}
+
+/**
+ * Options for the exported `regenerateRoutine` service function: the chat
+ * route's tools call it directly (no synthetic-Request re-entry), so the
+ * request-body parsing lives in the route handler below, not here.
+ */
+export interface RegenerateOptions {
+  answers: string[];
+  /** Client-selected registry id (`undefined` = no preference). */
   model?: string;
 }
 
@@ -392,32 +366,54 @@ async function generateRoutine(
   });
 }
 
-async function regenerateRoutine(
-  request: Request,
+/**
+ * Regenerates a routine as a new version (new row via the normal MAX+1 insert
+ * path; the old row is never mutated). Exported so the chat route's
+ * `regenerate_routine` tool calls the SAME code path as
+ * `POST /api/routines/:id/regenerate` directly — no synthetic-Request
+ * re-entry, same session, same responses.
+ */
+export async function regenerateRoutine(
   env: Env,
   session: Session,
   routineId: string,
+  options: RegenerateOptions,
 ): Promise<Response> {
   // Unknown id → 404 before anything is generated.
   const existing = await getRoutine(env, routineId);
   if (existing === null) throw new HttpError(404, "routine not found");
 
-  const parsed = generateBodySchema.safeParse(await parseOptionalBody(request));
-  if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
-  // Same rule as generate: unknown model → 422 before any model call.
-  const model = resolveRequestedModel(parsed.data.model);
-
   // New version via the normal insert path (MAX(version)+1); the old row is
   // never mutated — it stays readable (spec §4: regenerations never destroy
   // history).
   return performGeneration(env, session, {
-    answers: parsed.data.answers ?? [],
-    model,
+    answers: options.answers,
+    model: options.model,
     regeneratedFrom: existing.id,
   });
 }
 
-async function acceptVersion(env: Env, routineId: string): Promise<Response> {
+/**
+ * Parses the `POST /api/routines/:id/regenerate` body, then delegates to the
+ * exported `regenerateRoutine` service function.
+ */
+async function handleRegenerateRequest(
+  request: Request,
+  env: Env,
+  session: Session,
+  routineId: string,
+): Promise<Response> {
+  const parsed = generateBodySchema.safeParse(await parseOptionalBody(request));
+  if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+  // Same rule as generate: unknown model → 422 before any model call.
+  const model = resolveRequestedModel(parsed.data.model);
+  return regenerateRoutine(env, session, routineId, {
+    answers: parsed.data.answers ?? [],
+    model,
+  });
+}
+
+export async function acceptVersion(env: Env, routineId: string): Promise<Response> {
   if ((await getRoutine(env, routineId)) === null) {
     throw new HttpError(404, "routine not found");
   }
@@ -618,7 +614,7 @@ export async function handleRoutines(request: Request, env: Env): Promise<Respon
 
     const regenerateId = REGENERATE_PATH.exec(pathname)?.[1];
     if (regenerateId !== undefined) {
-      return regenerateRoutine(request, env, session, regenerateId);
+      return handleRegenerateRequest(request, env, session, regenerateId);
     }
 
     const acceptId = ACCEPT_PATH.exec(pathname)?.[1];

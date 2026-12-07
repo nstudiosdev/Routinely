@@ -7,7 +7,7 @@ import {
   updateFixedEvent,
   type FixedEventRecord,
 } from "../db/queries";
-import { daysOfRecurRule, RRULE_WEEKDAY_CODES } from "./routines";
+import { daysOfRecurRule, RRULE_WEEKDAY_CODES } from "../validate/rules";
 import { HttpError, requireAuth, type Context } from "../middleware/auth";
 
 // Schemas ---------------------------------------------------------------------
