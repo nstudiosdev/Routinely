@@ -13,12 +13,17 @@ import {
   insertReplanFeedback,
   insertRoutine,
   insertScheduleBlocks,
+  listScheduleBlocks,
   type NewScheduleBlock,
+  type ScheduleBlockRecord,
   type Task,
 } from "../db/queries";
+import { moveBlock, resizeBlock } from "../ai/ops";
 import { runValidationLoop, type FixLoopResult } from "../validate/fixer";
 import {
   DAY_OF_WEEK_LABELS,
+  MAX_DAY_OF_WEEK,
+  MIN_DAY_OF_WEEK,
   validateRoutine,
   type FixedEvent,
   type ScheduleBlock,
@@ -60,6 +65,29 @@ const generateBodySchema = z.object({
 const reasonBodySchema = z.object({
   reason: z.string().min(1).max(1_000),
 });
+
+/**
+ * Body accepted by `PATCH /api/routines/:id/blocks/:blockId` for a MOVE —
+ * the block is re-placed by `ai/ops.ts` (snap, clamp, scan down, wrap days).
+ */
+const moveBodySchema = z.object({
+  day: z.number().int().min(MIN_DAY_OF_WEEK).max(MAX_DAY_OF_WEEK),
+  startMinutes: z.number(),
+});
+
+/**
+ * Body accepted by `PATCH /api/routines/:id/blocks/:blockId` for a RESIZE —
+ * at least one edge, and never a `day` (a resize stays on its current day).
+ */
+const resizeBodySchema = z
+  .object({
+    startMinutes: z.number().optional(),
+    endMinutes: z.number().optional(),
+  })
+  .refine(
+    (body) => body.startMinutes !== undefined || body.endMinutes !== undefined,
+    { message: "startMinutes or endMinutes is required" },
+  );
 
 function validationMessage(error: z.ZodError): string {
   return error.issues
@@ -421,12 +449,117 @@ async function markUnrealistic(
   return new Response(null, { status: 202 });
 }
 
+// Routine read + block save (Next.js client Task 1) ---------------------------
+
+/** 'HH:MM' → minutes since midnight (stored rows are HH:MM by construction). */
+function hhmmToMinutes(hhmm: string): number {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
+  if (match === null) throw new HttpError(500, "stored block has an invalid time");
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) {
+    throw new HttpError(500, "stored block has an invalid time");
+  }
+  return hours * 60 + minutes;
+}
+
+/**
+ * Client-facing block shape: same field names as generate's `blocks`, but
+ * `start`/`end` are minutes from midnight (what the Routine grid renders).
+ */
+interface RoutineBlockView {
+  id: string;
+  taskId: string | null;
+  /** 0 = Sunday … 6 = Saturday (day_of_week). */
+  day: number;
+  /** Minutes from midnight. */
+  start: number;
+  /** Minutes from midnight. */
+  end: number;
+  kind: "fixed" | "flexible";
+}
+
+function toBlockView(row: ScheduleBlockRecord): RoutineBlockView {
+  return {
+    id: row.id,
+    taskId: row.taskId,
+    day: row.day,
+    start: hhmmToMinutes(row.start),
+    end: hhmmToMinutes(row.end),
+    kind: row.kind,
+  };
+}
+
+/**
+ * `GET /api/routines/latest` → the highest-version routine with its blocks in
+ * grid (minutes) shape. No routine yet → `200 { status: 'none', blocks: [] }`
+ * (empty state, NOT 404 — the grid renders its Generate CTA from this).
+ */
+async function getLatestRoutine(env: Env): Promise<Response> {
+  // Same narrow latest-version lookup style as `routes/chat.ts`.
+  const row = await env.DB.prepare(
+    "SELECT id, version, status FROM routines ORDER BY version DESC LIMIT 1",
+  )
+    .first<{ id: string; version: number; status: string }>();
+  if (row === null) {
+    return Response.json({ routineId: null, version: null, status: "none", blocks: [] });
+  }
+  const blocks = await listScheduleBlocks(env, row.id);
+  return Response.json({
+    routineId: row.id,
+    version: row.version,
+    status: row.status,
+    blocks: blocks.map(toBlockView),
+  });
+}
+
+/**
+ * `PATCH /api/routines/:id/blocks/:blockId` — persists one human grid edit.
+ * A body carrying `day` is a MOVE (`{ day, startMinutes }`); without `day`,
+ * a RESIZE (`{ startMinutes?, endMinutes? }`, at least one). Anything else →
+ * 422. The rules themselves live in `ai/ops.ts` — never reimplemented here —
+ * and the response carries the FULL row re-read after the ops write.
+ * Precedence: unknown routine → unknown/foreign block → invalid body.
+ */
+async function patchBlock(
+  request: Request,
+  env: Env,
+  routineId: string,
+  blockId: string,
+): Promise<Response> {
+  if ((await getRoutine(env, routineId)) === null) {
+    throw new HttpError(404, "routine not found");
+  }
+  const block = await getScheduleBlock(env, blockId);
+  if (block === null || block.routineId !== routineId) {
+    throw new HttpError(404, "block not found");
+  }
+  const raw: unknown = await parseBody(request);
+  if (typeof raw === "object" && raw !== null && "day" in raw) {
+    const parsed = moveBodySchema.safeParse(raw);
+    if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+    await moveBlock(env, blockId, parsed.data.day, parsed.data.startMinutes);
+  } else {
+    const parsed = resizeBodySchema.safeParse(raw);
+    if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+    await resizeBlock(env, blockId, parsed.data.startMinutes, parsed.data.endMinutes);
+  }
+  // Fresh re-read after the ops write (the move/resize may have scanned to a
+  // different slot or day than the request named).
+  const blocks = await listScheduleBlocks(env, routineId);
+  const updated = blocks.find((row) => row.id === blockId);
+  if (updated === undefined) throw new HttpError(404, "block not found");
+  return Response.json({ block: toBlockView(updated) });
+}
+
 // Route -----------------------------------------------------------------------
 
 /** Matches `/api/routines…` so the router can hand all four endpoints over. */
 export const ROUTINES_PATH = /^\/api\/routines(\/|$)/;
 
 const GENERATE_PATH = /^\/api\/routines\/generate$/;
+const LATEST_PATH = /^\/api\/routines\/latest$/;
+const BLOCK_PATCH_PATH = /^\/api\/routines\/([^/]+)\/blocks\/([^/]+)$/;
 const REGENERATE_PATH = /^\/api\/routines\/([^/]+)\/regenerate$/;
 const ACCEPT_PATH = /^\/api\/routines\/([^/]+)\/accept$/;
 const UNREALISTIC_PATH =
@@ -453,6 +586,15 @@ const UNREALISTIC_PATH =
  * - `POST /api/routines/:id/blocks/:blockId/unrealistic` `{ reason }` → `202`
  *   (404 unknown routine/block, 422 invalid reason) — inserts the
  *   `replan_feedback` row consumed by the next generation.
+ * - `GET /api/routines/latest` → `200 { routineId, version, status, blocks }`
+ *   with `start`/`end` in minutes from midnight (same field names as
+ *   generate's `blocks`); no routine yet → `200 { routineId: null,
+ *   version: null, status: 'none', blocks: [] }`.
+ * - `PATCH /api/routines/:id/blocks/:blockId` `{ day, startMinutes }` →
+ *   move, `{ startMinutes?, endMinutes? }` (at least one, no `day`) → resize
+ *   (422 otherwise); → `200 { block }` with the full row re-read after the
+ *   ops write (404 unknown routine / unknown or foreign block; an ops 422
+ *   such as "no open slot this week" propagates).
  *
  * Day numbers are 0 = Sunday … 6 = Saturday (validate/rules.ts constants).
  * `HttpError`s thrown here are mapped to JSON `{ error }` bodies by the
@@ -462,6 +604,15 @@ export async function handleRoutines(request: Request, env: Env): Promise<Respon
   const session = await requireAuth(contextFor(request, env));
 
   const { pathname } = new URL(request.url);
+  if (request.method === "GET" && LATEST_PATH.test(pathname)) {
+    return getLatestRoutine(env);
+  }
+  if (request.method === "PATCH") {
+    const blockPatch = BLOCK_PATCH_PATH.exec(pathname);
+    if (blockPatch !== null) {
+      return patchBlock(request, env, blockPatch[1], blockPatch[2]);
+    }
+  }
   if (request.method === "POST") {
     if (GENERATE_PATH.test(pathname)) return generateRoutine(request, env, session);
 

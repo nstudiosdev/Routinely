@@ -943,3 +943,38 @@ export async function updateScheduleBlock(
       }
     : null;
 }
+
+/**
+ * Every block of one routine, oldest first — the single read behind
+ * `GET /api/routines/latest` and the post-write re-read of the block PATCH
+ * route. Read-only; all block writes still go through `updateScheduleBlock`
+ * (via `ai/ops.ts`).
+ */
+export async function listScheduleBlocks(
+  env: Env,
+  routineId: string,
+): Promise<ScheduleBlockRecord[]> {
+  const rows = await env.DB.prepare(
+    `SELECT id, routine_id, task_id, day_of_week, start_time, end_time, kind
+     FROM schedule_blocks WHERE routine_id = ? ORDER BY rowid`,
+  )
+    .bind(routineId)
+    .all<{
+      id: string;
+      routine_id: string;
+      task_id: string | null;
+      day_of_week: number;
+      start_time: string;
+      end_time: string;
+      kind: string;
+    }>();
+  return rows.results.map((row) => ({
+    id: row.id,
+    routineId: row.routine_id,
+    taskId: row.task_id,
+    day: row.day_of_week,
+    start: row.start_time,
+    end: row.end_time,
+    kind: row.kind as "fixed" | "flexible",
+  }));
+}
