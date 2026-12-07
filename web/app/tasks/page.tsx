@@ -1,10 +1,151 @@
-export default function TasksPage() {
+// Tasks screen: server-derived list via explicit refresh (plan convention),
+// quick-add, edit dialog with the paperclip document flow, and animated
+// delete (confirm → `deleteTask` → FLIP removal → state update).
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  deleteTask,
+  listTaskDocuments,
+  listTasks,
+  type Task,
+  type TaskDocument,
+} from "../../lib/api-tasks.ts";
+import TaskList, { animateRemoveCard } from "../../components/tasks/TaskList.tsx";
+import QuickAdd from "../../components/tasks/QuickAdd.tsx";
+import TaskDialog, { type DialogMode } from "../../components/tasks/TaskDialog.tsx";
+import ConfirmDelete from "../../components/tasks/ConfirmDelete.tsx";
+
+export default function TasksPage(): React.ReactElement {
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [latestDocuments, setLatestDocuments] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<DialogMode | null>(null);
+  const [dialogDocs, setDialogDocs] = useState<TaskDocument[]>([]);
+  const [confirmTarget, setConfirmTarget] = useState<Task | null>(null);
+
+  // Initial load runs once on mount; every setState below lands after an
+  // await (subscription-style), never synchronously in the effect body.
+  useEffect(() => {
+    let active = true;
+    async function load(): Promise<void> {
+      try {
+        const { tasks: fetched } = await listTasks();
+        if (!active) return;
+        setTasks(fetched);
+        // Chip data, best-effort: a documents failure must not blank the list.
+        const entries = await Promise.all(
+          fetched.map(async (task) => {
+            try {
+              const { documents } = await listTaskDocuments(task.id);
+              const latest = documents[documents.length - 1]?.filename;
+              return [task.id, latest] as const;
+            } catch {
+              return [task.id, undefined] as const;
+            }
+          }),
+        );
+        if (!active) return;
+        const latest: Record<string, string> = {};
+        for (const [id, filename] of entries) {
+          if (filename) latest[id] = filename;
+        }
+        setLatestDocuments(latest);
+      } catch (unknown) {
+        if (!active) return;
+        setError(unknown instanceof Error ? unknown.message : "Could not load tasks.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function openEdit(task: Task): void {
+    setDialogDocs([]);
+    setDialog({ kind: "edit", task });
+    // Pre-fill the dialog's stored-document chips; failure keeps them empty.
+    listTaskDocuments(task.id).then(
+      ({ documents }) => setDialogDocs(documents),
+      () => setDialogDocs([]),
+    );
+  }
+
+  function onSaved(task: Task): void {
+    setDialog(null);
+    setDialogDocs([]);
+    setTasks((previous) =>
+      previous.some((existing) => existing.id === task.id)
+        ? previous.map((existing) => (existing.id === task.id ? task : existing))
+        : [task, ...previous],
+    );
+    listTaskDocuments(task.id).then(
+      ({ documents }) => {
+        const latest = documents[documents.length - 1]?.filename;
+        setLatestDocuments((previous) => {
+          if (!latest) return previous;
+          return { ...previous, [task.id]: latest };
+        });
+      },
+      () => {},
+    );
+  }
+
+  async function confirmRemove(task: Task): Promise<void> {
+    setConfirmTarget(null);
+    try {
+      await deleteTask(task.id);
+    } catch (unknown) {
+      setError(unknown instanceof Error ? unknown.message : "Could not remove the task.");
+      return;
+    }
+    animateRemoveCard(task.id, () =>
+      setTasks((previous) => previous.filter((existing) => existing.id !== task.id)),
+    );
+  }
+
   return (
     <div className="view">
-      <div className="page-head">
-        <h2>Tasks</h2>
-      </div>
-      <p className="note">The task list lands here in Task 4.</p>
+      {loading ? <p className="note">Loading tasks…</p> : null}
+      {error ? <div className="add-err">{error}</div> : null}
+      {!loading ? (
+        <TaskList
+          tasks={tasks}
+          latestDocuments={latestDocuments}
+          onEdit={openEdit}
+          onRemove={(task) => setConfirmTarget(task)}
+        />
+      ) : null}
+      <QuickAdd
+        onAdded={(task) => setTasks((previous) => [task, ...previous])}
+      />
+      <p className="note">
+        Attach documents from the edit dialog (paperclip) — PDF text is extracted
+        client-side, summarized by the worker queue.
+      </p>
+      {dialog ? (
+        <TaskDialog
+          key={dialog.kind === "edit" ? dialog.task.id : "create"}
+          mode={dialog}
+          existingDocuments={dialogDocs}
+          onClose={() => {
+            setDialog(null);
+            setDialogDocs([]);
+          }}
+          onSaved={onSaved}
+        />
+      ) : null}
+      {confirmTarget ? (
+        <ConfirmDelete
+          task={confirmTarget}
+          onCancel={() => setConfirmTarget(null)}
+          onConfirm={(task) => void confirmRemove(task)}
+        />
+      ) : null}
     </div>
   );
 }
