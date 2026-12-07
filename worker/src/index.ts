@@ -4,6 +4,7 @@ import { handleAuthSession } from "./routes/auth";
 import { handleChat } from "./routes/chat";
 import { handleDocuments, DOCUMENTS_PATH } from "./routes/documents";
 import { handleMilestones } from "./routes/milestones";
+import { handleModels } from "./routes/models";
 import { handleOfftimes } from "./routes/offtimes";
 import { handleRoutines, ROUTINES_PATH } from "./routes/routines";
 import { handleSettings } from "./routes/settings";
@@ -92,6 +93,10 @@ export default {
         // AI chat with the bounded tool loop (plan Task 8) — before the tasks
         // catch-all below.
         response = await handleChat(request, env);
+      } else if (request.method === "GET" && url.pathname === "/api/models") {
+        // Registry read for the chat model selector (Task 6) — before the
+        // tasks catch-all below.
+        response = await handleModels(request, env);
       } else if (
         url.pathname === "/api/tasks" ||
         url.pathname.startsWith("/api/tasks/")

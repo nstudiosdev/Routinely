@@ -16,7 +16,7 @@ const TITLES: Record<string, string> = {
 // Panel controller: owns the `.app` retract classes for both drawers.
 // Below 1024 both drawers start collapsed; crossing the breakpoint collapses
 // them; opening one closes the other when space is tight (<900px) — mockup §responsive.
-export default function PanelController({ children }: { children: React.ReactNode }) {
+export default function PanelController({ children, chat }: { children: React.ReactNode; chat?: React.ReactNode }) {
   const pathname = usePathname();
   // Lazy init (not an effect): below 1024 both drawers start collapsed.
   // SSR renders expanded; the `.app` div carries suppressHydrationWarning
@@ -88,15 +88,19 @@ export default function PanelController({ children }: { children: React.ReactNod
               </svg>
             </button>
           </header>
-          <div className="log"></div>
-          <div className="composer">
-            <input placeholder="Send a command or ask…" aria-label="Message the assistant" disabled />
-            <button className="send" aria-label="Send" disabled>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" />
-              </svg>
-            </button>
-          </div>
+          {chat ?? (
+            <>
+              <div className="log"></div>
+              <div className="composer">
+                <input placeholder="Send a command or ask…" aria-label="Message the assistant" disabled />
+                <button className="send" aria-label="Send" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" />
+                  </svg>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </aside>
     </div>

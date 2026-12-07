@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import PanelController from "../components/shell/PanelController";
+import ChatPane from "../components/chat/ChatPane";
+import { RefreshProvider } from "../components/routine/RefreshProvider";
 import { AuthProvider, RequireAuth } from "../lib/auth-provider";
 import "./globals.css";
 
@@ -25,7 +27,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         <AuthProvider>
           <RequireAuth>
-            <PanelController>{children}</PanelController>
+            {/* Single refresh bus (Task 5): the routine grid and the chat
+                pane share one provider so chat `changes` refetch the grid. */}
+            <RefreshProvider>
+              <PanelController chat={<ChatPane />}>{children}</PanelController>
+            </RefreshProvider>
           </RequireAuth>
         </AuthProvider>
       </body>
