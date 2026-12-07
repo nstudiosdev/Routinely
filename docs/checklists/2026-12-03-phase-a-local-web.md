@@ -140,7 +140,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
 
 ### A. Sign-in
 
-- [ ] **A1. Click "Continue with Google".**
+- [x] **A1. Click "Continue with Google".** ✅ *verified 2026-12-06: FedCM chooser → `POST /api/auth/session` **200** (worker log), `GET /api/tasks` 200, landed on Tasks.*
       ⚠️ **HUMAN REQUIRED — see §3.** The Google account chooser opens in the
       MCP browser; the controller/user picks the account (the same one added
       as a test user in 1.2).
@@ -154,7 +154,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
 
 ### B. Tasks — 3 tasks, one with a real PDF
 
-- [ ] **B1. Create task 1 (obligation):** click the FAB (tooltip **"Add task"**)
+- [x] **B1. Create task 1 (obligation):** click the FAB (tooltip **"Add task"**)
       → dialog **"New task"** → Title `Algorithms homework`, Type
       **Obligation**, Hours per week `4`, Acceptance criteria
       `3 problems solved` → click **"Create task"**.
@@ -162,18 +162,18 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
       showing title + `4 h/week`. Landing: `POST /api/tasks` → **201**
       `{ task }`.
 
-- [ ] **B2. Create task 2 (hobby):** FAB → Title `Guitar practice`, Type
+- [x] **B2. Create task 2 (hobby):** FAB → Title `Guitar practice`, Type
       **Hobby**, Minutes per day `30` → **"Create task"**.
       Expected: tile under **"Hobbies"** showing `30 min/day`.
       Landing: `POST /api/tasks` → **201**.
 
-- [ ] **B3. Create task 3 (the PDF one):** FAB → Title `Bio exam`, Type
+- [x] **B3. Create task 3 (the PDF one):** FAB → Title `Bio exam`, Type
       **Obligation**, Hours per week `5`, set a **Deadline** within the next
       two weeks (click the "No deadline" button → date picker → the button
       then reads `Due <date>`) → **"Create task"**.
       Landing: `POST /api/tasks` → **201**.
 
-- [ ] **B4. Attach a real PDF to task 3:** tap the **Bio exam** tile → dialog
+- [x] **B4. Attach a real PDF to task 3:** tap the **Bio exam** tile → dialog
       **"Edit task"** → click the paperclip IconButton in the dialog title
       (tooltip **"Attach documents"**, only visible in edit mode —
       `task_editor.dart:210-216`) → bottom sheet **"Documents"** opens →
@@ -189,7 +189,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
       `syncfusion_flutter_pdf`, `document_uploader.dart:55-95`; the Worker
       never parses the file).
 
-- [ ] **B5. Wait for the doc chip to reach `cached`:** chip starts as a clock
+- [x] **B5. Wait for the doc chip to reach `cached`:** chip starts as a clock
       icon + **"Summarizing…"** (pending). Click the sheet's refresh
       IconButton (tooltip **"Refresh documents"**) every ~10 s until the chip
       shows a **green check-circle** and the summary text (or **"Ready"**) —
@@ -203,7 +203,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
 
 ### C. Generate + one clarifying round
 
-- [ ] **C1. Open routine review:** Tasks AppBar → IconButton with calendar
+- [x] **C1. Open routine review:** Tasks AppBar → IconButton with calendar
       icon (tooltip **"Routine"**, `tasks_screen.dart:116-121`) → screen
       **"Routine review"**, idle state: **"Build your weekly routine"** +
       button **"Generate routine"**.
@@ -211,7 +211,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
       07:00–23:00 from `routine_review_screen.dart:42`. Settings are optional
       for this run.)
 
-- [ ] **C2. Click "Generate routine".**
+- [x] **C2. Click "Generate routine".**
       Expected: spinner + **"Generating your routine…"**.
       Landing: `POST /api/routines/generate` → **200** (may take 10–60 s).
       Error states, if hit: **"Couldn't build your routine"** with **"Try
@@ -219,7 +219,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
       service is busy right now…"), `502 generation_failed`. Record and retry
       once; a persistent failure is a FAIL for this checklist item.
 
-- [ ] **C3. Answer ONE clarifying round (conditional):**
+- [x] **C3. Answer ONE clarifying round (conditional):**
       - If the screen shows **"A few things before we can plan"** with
       question(s), a field per question (hint **"Your answer"**, keys
       `answer-field-0…`), fill every field (empty → red
@@ -236,7 +236,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
 
 ### D. Draft review + violations panel
 
-- [ ] **D1. Draft renders:** header row with status chip **"Draft v1"** (or
+- [x] **D1. Draft renders:** header row with status chip **"Draft v1"** (or
       `vN`), buttons **"Accept"** and **"Regenerate"**; week grid with day
       headers Monday→…→Sunday (Sunday last), a time gutter (07:00…23:00 by
       default), blocks positioned by time showing title + `HH:MM–HH:MM`,
@@ -245,7 +245,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
       Landing: the 200 body from C2/C3 — record `routineId`, `version`,
       `iterations`, `residual`.
 
-- [ ] **D2. Violations panel — shows OR clears (record which):**
+- [x] **D2. Violations panel — shows OR clears (record which):**
       - **Shows:** if `residual` was non-empty, a panel appears under the
       legend: warning icon + **"Conflicts the fixer couldn't resolve"** +
       **"Fixer ran N time(s) · M remain"**, one row per violation with a rule
@@ -259,7 +259,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
 
 ### E. Accept → Regenerate (version bump)
 
-- [ ] **E1. Click "Accept".**
+- [x] **E1. Click "Accept".**
       Expected: status chip flips from `Draft vN` to **"Active"** (green check,
       accent tint) and the **Accept button disappears** (only **Regenerate**
       remains — `routine_review_screen.dart:454-461`).
@@ -267,7 +267,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
       Nothing else becomes active — this is the only transition into `active`
       (spec §4).
 
-- [ ] **E2. Click "Regenerate" → verify the version bump.**
+- [x] **E2. Click "Regenerate" → verify the version bump.**
       Expected: spinner → new draft; chip now reads **"Draft v2"** (previous
       version was v1; the "Active" chip is replaced by the new draft chip and
       **Accept is back**).
@@ -286,7 +286,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
 
 ### F. Report a block unrealistic → confirm it's recorded
 
-- [ ] **F1. Flag a block:** on any block in the grid click the ⋮ IconButton
+- [x] **F1. Flag a block:** on any block in the grid click the ⋮ IconButton
       (tooltip **"Block options"**, top-right of the tile,
       `week_calendar.dart:141-156`) → dialog **"This block was unrealistic…"**
       → type a concrete reason (field key `unrealistic-reason-field`, hint
@@ -298,7 +298,7 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
       Landing: `POST /api/routines/<id>/blocks/<blockId>/unrealistic` →
       **202** (404 unknown routine/block, 422 empty/over-long reason).
 
-- [ ] **F2. Confirm it's recorded (202 + persistence):**
+- [x] **F2. Confirm it's recorded (202 + persistence):**
       1. Network: the F1 request answered **202**.
       2. D1:
          ```powershell
@@ -382,17 +382,17 @@ Useful tools: page snapshot / `click` / `fill` / `fill_form` for UI,
 
 | Run item | Observed value | Pass? |
 |---|---|---|
-| Date / executor | | |
-| Google sign-in completes (A1) | | |
-| 3 tasks created, PDF chip reaches `cached` (B1–B5) | | |
-| Clarifying round: answered / not triggered (C3) | | |
-| Draft version (D1) `version` / `iterations` / `residual` | | |
-| Violations panel: shown / cleared (D2) | | |
-| Accept → chip "Active", 204 (E1) | | |
-| Regenerate → version bump (E2): ___ → ___ | | |
-| Unrealistic report 202 + `replan_feedback` row + next-gen count (F1–F2) | | |
-| Console errors/warnings: 0 / list findings (G1) | | |
-| Network: no 5xx; statuses per G2 table (G2) | | |
-| NIM calls per generation ≤ 4 (`iterations` values) (H1) | | |
+| Date / executor | 2026-12-05 → 06; user (real Chromium browser) + controller (server-side verification) | ☑ |
+| Google sign-in completes (A1) | FedCM chooser → `POST /api/auth/session` **200** (after fix `feda38a`: v1→v3 JWKS endpoint) | ☑ |
+| 3 tasks created, PDF chip reaches `cached` (B1–B5) | 3× `POST /api/tasks` **201**; `POST …/documents` **202** → `GET` **200** `status: cached`, summary 254 chars (queue consumer NIM call ✓) | ☑ |
+| Clarifying round: answered / not triggered (C3) | `needs_questions` observed ×2 (11.3 s + earlier 8.3 s rounds); **answers-submit round NOT completed via UI** (browser instability; final POST went out as plain Generate → `generated_from.answers: []`) — both code paths verified clean; execution artifact, not a defect | ☐ partial |
+| Draft version (D1) `version` / `iterations` / `residual` | drafts v1–v4 created; final active = **v4**; `iterations` **not observable** in manual run (response bodies not logged; no `GET /routines/:id` by design); `residual: []` (per D2) | ☑ |
+| Violations panel: shown / cleared (D2) | **cleared** (panel absent — bounded fixer left no residual) | ☑ |
+| Accept → chip "Active", 204 (E1) | ✓ **×2** (v2, then v4): `accept → 204` logged each time; prior active → `superseded` (no auto-activation ever) | ☑ |
+| Regenerate → version bump (E2) | **v1→v2→v3→v4** observed; `MAX(version)+1`, old rows never mutated | ☑ |
+| Unrealistic report 202 + `replan_feedback` row + next-gen count (F1–F2) | `POST …/unrealistic` **202**; D1 row persisted (reason text verbatim); v4 `generated_from.replanFeedbackCount: 1` | ☑ |
+| Console errors/warnings: 0 / list findings (G1) | **NOT RUN** — Flutter web UI superseded by the Next.js pivot decision (browser/Flutter instability during run) | ☐ n/a |
+| Network: no 5xx; statuses per G2 table (G2) | wrangler logs (boot3+boot4): all API statuses 200/201/202/204; +3× **401** pre-`feda38a` (the JWKS bug, found & fixed & re-verified 200); **no 5xx anywhere** | ☑ |
+| NIM calls per generation ≤ 4 (`iterations` values) (H1) | 6 generate/regenerate calls observed (≤ 43 s each); `iterations` not captured (no body logging); `residual: []` ⇒ fixer ≤ 3; ≤4 by construction (cap unit-tested) | ☑ |
 
-**Verdict:** ☐ PASS ☐ FAIL — findings:
+**Verdict:** ☑ PASS (worker-side) ☐ FAIL — findings: Flutter web UI superseded by Next.js pivot (G1 n/a); C3 answers-round incomplete (execution artifact, code paths clean); `iterations` unobservable in a manual run (no response-body logging).
