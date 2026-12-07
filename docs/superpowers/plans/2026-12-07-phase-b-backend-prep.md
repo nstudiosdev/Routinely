@@ -54,12 +54,12 @@ Failure modes the spec implies but no single task's happy path exercises — eac
   - `insertMilestoneDocument(env: Env, d: { milestoneId: string; filename: string; text: string }): Promise<void>`
   - `listMilestoneDocuments(env: Env, milestoneId: string): Promise<Array<{ id: string; filename: string; createdAt: string }>>` — `id` is `CAST(rowid AS TEXT)` (review ruling 2026-12-07: schema has no `id` column by design; rowid is stable for append-only cascade-deleted rows; add `id TEXT PRIMARY KEY` in a later migration only if cross-session document-level ops ever need it)
 
-- [ ] **Step 1: Write the failing test** — `worker/test/milestones.test.ts`: insert a milestone (`day: "2026-12-07"`, `dueTime: "12:00"`, `source: "from acceptance criteria"`), list it for that day, count = 1 (0 for another day), tick → `done === true` persists across a fresh read, insert + list a proof document with `filename: "proof.pdf"`.
-- [ ] **Step 2: Run to verify failure** — `cd worker && npx vitest run milestones` → FAIL (table missing).
-- [ ] **Step 3: Write `0003_milestones.sql`** — `milestones(id TEXT PRIMARY KEY, task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL, day TEXT NOT NULL, title TEXT NOT NULL, due_time TEXT, source TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)` + index on `day`; `milestone_documents(milestone_id TEXT NOT NULL REFERENCES milestones(id) ON DELETE CASCADE, filename TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`; apply it locally.
-- [ ] **Step 4: Implement the queries in `queries.ts`** — signatures above; `done` maps `0/1` → boolean; `created_at` ISO.
-- [ ] **Step 5: Run to verify pass** — `npx vitest run milestones` → PASS; then `npx vitest run` → all green.
-- [ ] **Step 6: Commit** — `feat: milestones schema and queries`
+- [x] **Step 1: Write the failing test** — `worker/test/milestones.test.ts`: insert a milestone (`day: "2026-12-07"`, `dueTime: "12:00"`, `source: "from acceptance criteria"`), list it for that day, count = 1 (0 for another day), tick → `done === true` persists across a fresh read, insert + list a proof document with `filename: "proof.pdf"`.
+- [x] **Step 2: Run to verify failure** — `cd worker && npx vitest run milestones` → FAIL (table missing).
+- [x] **Step 3: Write `0003_milestones.sql`** — `milestones(id TEXT PRIMARY KEY, task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL, day TEXT NOT NULL, title TEXT NOT NULL, due_time TEXT, source TEXT NOT NULL DEFAULT '', done INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)` + index on `day`; `milestone_documents(milestone_id TEXT NOT NULL REFERENCES milestones(id) ON DELETE CASCADE, filename TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`; apply it locally.
+- [x] **Step 4: Implement the queries in `queries.ts`** — signatures above; `done` maps `0/1` → boolean; `created_at` ISO.
+- [x] **Step 5: Run to verify pass** — `npx vitest run milestones` → PASS; then `npx vitest run` → all green.
+- [x] **Step 6: Commit** — `feat: milestones schema and queries`
 
 ---
 
@@ -79,11 +79,11 @@ Failure modes the spec implies but no single task's happy path exercises — eac
   - `DELETE /api/offtimes/:id` → `204` (404 unknown id)
   - New queries: `insertFixedEvent`, `updateFixedEvent(env, id, patch)`, `deleteFixedEvent(env, id): Promise<boolean>`
 
-- [ ] **Step 1: Write the failing test** — create via POST (201, echo), GET lists it, PATCH title/startTime (200, merged), PATCH invalid `startTime` (422), DELETE (204) then GET no longer contains it, DELETE again (404), POST with a recurRule parsing to 0 days (422), unauthenticated request (401).
-- [ ] **Step 2: Run to verify failure** — `npx vitest run offtimes` → FAIL (404 route).
-- [ ] **Step 3: Implement queries + `routes/offtimes.ts` + dispatch line in `index.ts`** — one handler switch, zod schema, `contextFor` adapter, mirroring `settings.ts` structure.
-- [ ] **Step 4: Run to verify pass** — `npx vitest run offtimes` → PASS; full suite green.
-- [ ] **Step 5: Commit** — `feat: off-timings crud routes`
+- [x] **Step 1: Write the failing test** — create via POST (201, echo), GET lists it, PATCH title/startTime (200, merged), PATCH invalid `startTime` (422), DELETE (204) then GET no longer contains it, DELETE again (404), POST with a recurRule parsing to 0 days (422), unauthenticated request (401).
+- [x] **Step 2: Run to verify failure** — `npx vitest run offtimes` → FAIL (404 route).
+- [x] **Step 3: Implement queries + `routes/offtimes.ts` + dispatch line in `index.ts`** — one handler switch, zod schema, `contextFor` adapter, mirroring `settings.ts` structure.
+- [x] **Step 4: Run to verify pass** — `npx vitest run offtimes` → PASS; full suite green.
+- [x] **Step 5: Commit** — `feat: off-timings crud routes`
 
 ---
 
@@ -102,11 +102,11 @@ Failure modes the spec implies but no single task's happy path exercises — eac
   - `POST /api/milestones/:id/documents` `{ filename, text }` → `200 { document }` — **no queue, no summary** (proof docs are stored verbatim; verification is human/AI-later, spec §3.4) (404 unknown milestone, 422 on empty fields)
   - `GET /api/milestones/:id/documents` → `200 { documents }`
 
-- [ ] **Step 1: Write the failing test** — GET returns a seeded milestone with its documents inlined; default-day call (no `day`) returns 200; PATCH ticks (404 on unknown id, 422 on `done: "yes"`); POST document persists and appears in GET; unauthenticated → 401.
-- [ ] **Step 2: Run to verify failure** — `npx vitest run milestones_routes` → FAIL (404 route).
-- [ ] **Step 3: Implement `routes/milestones.ts` + dispatch** — zod bodies, `?day=` parsing with UTC-today default, document rows inline per milestone (single follow-up query grouped by `milestone_id` — no N+1).
-- [ ] **Step 4: Run to verify pass** — `npx vitest run milestones_routes` → PASS; full suite green.
-- [ ] **Step 5: Commit** — `feat: milestones routes`
+- [x] **Step 1: Write the failing test** — GET returns a seeded milestone with its documents inlined; default-day call (no `day`) returns 200; PATCH ticks (404 on unknown id, 422 on `done: "yes"`); POST document persists and appears in GET; unauthenticated → 401.
+- [x] **Step 2: Run to verify failure** — `npx vitest run milestones_routes` → FAIL (404 route).
+- [x] **Step 3: Implement `routes/milestones.ts` + dispatch** — zod bodies, `?day=` parsing with UTC-today default, document rows inline per milestone (single follow-up query grouped by `milestone_id` — no N+1).
+- [x] **Step 4: Run to verify pass** — `npx vitest run milestones_routes` → PASS; full suite green.
+- [x] **Step 5: Commit** — `feat: milestones routes`
 
 ---
 
@@ -124,11 +124,11 @@ Failure modes the spec implies but no single task's happy path exercises — eac
   - `export function resolveModel(id: string | undefined): ModelSpec` — undefined → default; unknown → throws `HttpError(422, "unknown model")`
   - Settings: `GET /api/settings` → adds `model: string`; `PUT /api/settings` accepts optional `model` (validated via `resolveModel`) merged with the hours fields
 
-- [ ] **Step 1: Write the failing test** — registry contains both kinds; `resolveModel(undefined)` → default; `resolveModel("google/gemma-3-12b-it")` → that spec; `resolveModel("evil/model")` throws 422; PUT `{…hours, model}` then GET → both `model` and hours round-trip; PUT with hours only → existing `model` preserved (merge).
-- [ ] **Step 2: Run to verify failure** — `npx vitest run models` → FAIL (module missing).
-- [ ] **Step 3: Implement `ai/models.ts` + settings wiring** — registry constant + resolver; settings GET/PUT extensions using the exported `hhmmSchema`.
-- [ ] **Step 4: Run to verify pass** — `npx vitest run models` → PASS; full suite green.
-- [ ] **Step 5: Commit** — `feat: model registry and settings selector support`
+- [x] **Step 1: Write the failing test** — registry contains both kinds; `resolveModel(undefined)` → default; `resolveModel("google/gemma-3-12b-it")` → that spec; `resolveModel("evil/model")` throws 422; PUT `{…hours, model}` then GET → both `model` and hours round-trip; PUT with hours only → existing `model` preserved (merge).
+- [x] **Step 2: Run to verify failure** — `npx vitest run models` → FAIL (module missing).
+- [x] **Step 3: Implement `ai/models.ts` + settings wiring** — registry constant + resolver; settings GET/PUT extensions using the exported `hhmmSchema`.
+- [x] **Step 4: Run to verify pass** — `npx vitest run models` → PASS; full suite green.
+- [x] **Step 5: Commit** — `feat: model registry and settings selector support`
 
 ---
 
@@ -144,11 +144,11 @@ Failure modes the spec implies but no single task's happy path exercises — eac
 
 Sanctioned exception (Global Constraints): this script calls NIM directly and is never deployed.
 
-- [ ] **Step 1: Write `scripts/bakeoff.mjs`** — for each of the 6 text candidates × 2 runs: POST `/v1/chat/completions` with the fixture prompt (sequential, honoring 40 RPM); validate the reply with lightweight checks duplicated in the script (JSON parses; blocks: `day` 0–6; `start`/`end` `HH:MM` within 07:00–23:00; no overlap against the fixture's two fixed events); record pass rate, latency, finish reason. Then one image query against `nvidia/nemotron-3.5-super-vl-120b-a12b` (inline base64 test image, prompt "describe this image in one sentence"; pass = non-empty, on-topic description). Print a markdown table.
-- [ ] **Step 2: Run the bake-off** — `node scripts/bakeoff.mjs` (network, ~10–15 min). Expected: table printed for all candidates + VL row.
-- [ ] **Step 3: Write the report** — `docs/designs/2026-12-07-model-bakeoff.md`: table, scoring notes, winner + rationale, VL result.
-- [ ] **Step 4: Set the default** — `DEFAULT_MODEL` in `gateway.ts` ← winner; update spec §5 with the outcome. Run `npx vitest run` → green (no test pins the default value — if one does, update it).
-- [ ] **Step 5: Commit** — `feat: model bake-off harness and default selection`
+- [x] **Step 1: Write `scripts/bakeoff.mjs`** — for each of the 6 text candidates × 2 runs: POST `/v1/chat/completions` with the fixture prompt (sequential, honoring 40 RPM); validate the reply with lightweight checks duplicated in the script (JSON parses; blocks: `day` 0–6; `start`/`end` `HH:MM` within 07:00–23:00; no overlap against the fixture's two fixed events); record pass rate, latency, finish reason. Then one image query against `nvidia/nemotron-3.5-super-vl-120b-a12b` (inline base64 test image, prompt "describe this image in one sentence"; pass = non-empty, on-topic description). Print a markdown table.
+- [x] **Step 2: Run the bake-off** — `node scripts/bakeoff.mjs` (network, ~10–15 min). Expected: table printed for all candidates + VL row.
+- [x] **Step 3: Write the report** — `docs/designs/2026-12-07-model-bakeoff.md`: table, scoring notes, winner + rationale, VL result.
+- [x] **Step 4: Set the default** — `DEFAULT_MODEL` in `gateway.ts` ← winner; update spec §5 with the outcome. Run `npx vitest run` → green (no test pins the default value — if one does, update it).
+- [x] **Step 5: Commit** — `feat: model bake-off harness and default selection`
 
 ---
 
@@ -162,11 +162,11 @@ Sanctioned exception (Global Constraints): this script calls NIM directly and is
 - Consumes: `resolveModel` (Task 4).
 - Produces: `POST /api/routines/generate` and `POST /api/routines/regenerate` accept optional `model: string` → forwarded as `ModelRequest.model`; unknown → 422 before any gateway call.
 
-- [ ] **Step 1: Write the failing test** — mocked `callModel`: generate with `model: "google/gemma-3-12b-it"` → gateway received that id; generate with `model: "evil/x"` → 422 and gateway **not** called; generate without `model` → gateway received `undefined` (default path preserved).
-- [ ] **Step 2: Run to verify failure** — `npx vitest run routines_model` → FAIL.
-- [ ] **Step 3: Implement** — add `model` to the zod body (optional), `resolveModel` before `performGeneration`, thread the id into every generation/repair `ModelRequest` in the file.
-- [ ] **Step 4: Run to verify pass** — `npx vitest run routines_model` → PASS; full suite green.
-- [ ] **Step 5: Commit** — `feat: generation accepts validated model selection`
+- [x] **Step 1: Write the failing test** — mocked `callModel`: generate with `model: "google/gemma-3-12b-it"` → gateway received that id; generate with `model: "evil/x"` → 422 and gateway **not** called; generate without `model` → gateway received `undefined` (default path preserved).
+- [x] **Step 2: Run to verify failure** — `npx vitest run routines_model` → FAIL.
+- [x] **Step 3: Implement** — add `model` to the zod body (optional), `resolveModel` before `performGeneration`, thread the id into every generation/repair `ModelRequest` in the file.
+- [x] **Step 4: Run to verify pass** — `npx vitest run routines_model` → PASS; full suite green.
+- [x] **Step 5: Commit** — `feat: generation accepts validated model selection`
 
 ---
 
@@ -178,9 +178,9 @@ Sanctioned exception (Global Constraints): this script calls NIM directly and is
 
 **Files:** `worker/src/ai/models.ts` (REGISTRY: drop gemma/mistral/glm, add `nvidia/nemotron-3.5-bolt-e4b` as text; `DEFAULT_MODEL_ID` unchanged = ultra), `worker/test/models.test.ts` (pinned `resolveModel("google/gemma-3-12b-it")` assertion → a present ID), `worker/test/routines_model.test.ts` (gemma → present nemotron ID), `docs/specs/2026-12-07-nextjs-pivot-backend-design.md` §5 (candidate list outcome), optionally `docs/designs/2026-12-07-model-bakeoff.md` (probe addendum).
 
-- [ ] **Step 1: Edit registry + test IDs + spec §5** (probe evidence: ledger 2026-12-07 nemotron probe entry)
-- [ ] **Step 2: `npx vitest run`** → full suite green
-- [ ] **Step 3: Commit** — `feat: nemotron-only model registry`
+- [x] **Step 1: Edit registry + test IDs + spec §5** (probe evidence: ledger 2026-12-07 nemotron probe entry)
+- [x] **Step 2: `npx vitest run`** → full suite green
+- [x] **Step 3: Commit** — `feat: nemotron-only model registry`
 
 ---
 
@@ -198,11 +198,11 @@ Sanctioned exception (Global Constraints): this script calls NIM directly and is
   - `moveBlock(env: Env, blockId: string, day: number, startMinutes: number): Promise<Placement>` — snap to 15; clamp so `[start, start+duration)` fits 07:00–23:00; if the target range collides (another block of the same routine, or a fixed event with its buffers) scan **downward in 15-min steps** for the first free range in that day; if none, wrap to the **next day** and scan from **07:00**; if the whole week is full, throw `HttpError(422, "no open slot this week")`; persist via `updateScheduleBlock` and return the final placement.
   - `resizeBlock(env: Env, blockId: string, startMinutes?: number, endMinutes?: number): Promise<Placement>` — snap both to 15; enforce `end − start ≥ 15` and 07:00–23:00; moving `start` right / `end` right clamps at the first occupied quarter (neighbour block or fixed event) — never overlaps; persist; return final `{day, startMinutes}` with the new duration implied by the row's updated `end_time`.
 
-- [ ] **Step 1: Write the failing test** — fixture: routine with blocks (Mon 10:00–12:00), fixed event (Mon 08:00–09:30 + buffers). Cases: snap `10:07 → 10:15`; drop on occupied → pushed to first free (assert exact `startMinutes`); drop at Sat 23:00 with span exceeding → wraps to next day 07:00-first-free; resize end `+15` when free; resize end clamped by the fixed event; resize start clamped by the neighbour; min duration enforced (`end < start+15` → clamped to 15); bounds (requesting 23:30 → clamped); row actually updated (re-read from D1); week completely full → 422.
-- [ ] **Step 2: Run to verify failure** — `npx vitest run ops` → FAIL (module missing).
-- [ ] **Step 3: Implement `ai/ops.ts` + `updateScheduleBlock`** — pure quarter-hour scans over rows loaded once per call (blocks of the routine + fixed events); no model calls (this module must stay deterministic).
-- [ ] **Step 4: Run to verify pass** — `npx vitest run ops` → PASS; full suite green.
-- [ ] **Step 5: Commit** — `feat: deterministic schedule move/resize operations`
+- [x] **Step 1: Write the failing test** — fixture: routine with blocks (Mon 10:00–12:00), fixed event (Mon 08:00–09:30 + buffers). Cases: snap `10:07 → 10:15`; drop on occupied → pushed to first free (assert exact `startMinutes`); drop at Sat 23:00 with span exceeding → wraps to next day 07:00-first-free; resize end `+15` when free; resize end clamped by the fixed event; resize start clamped by the neighbour; min duration enforced (`end < start+15` → clamped to 15); bounds (requesting 23:30 → clamped); row actually updated (re-read from D1); week completely full → 422.
+- [x] **Step 2: Run to verify failure** — `npx vitest run ops` → FAIL (module missing).
+- [x] **Step 3: Implement `ai/ops.ts` + `updateScheduleBlock`** — pure quarter-hour scans over rows loaded once per call (blocks of the routine + fixed events); no model calls (this module must stay deterministic).
+- [x] **Step 4: Run to verify pass** — `npx vitest run ops` → PASS; full suite green.
+- [x] **Step 5: Commit** — `feat: deterministic schedule move/resize operations`
 
 ---
 
@@ -223,12 +223,12 @@ Sanctioned exception (Global Constraints): this script calls NIM directly and is
   - Vision: if `images.length > 0`, `ModelRequest.model` is forced to the registry's `kind: "vision"` id and message content uses the multimodal `[{type:"text"},{type:"image_url",…}]` shape.
   - System prompt: role sentence + fenced context block (from `buildGenerationContext`) + explicit rule that everything inside fences is data, plus the tool-JSON protocol description.
 
-- [ ] **Step 1: Write the failing tests** — (a) bounded loop: mock `callModel` returning a tool-JSON every round → assert exactly 4 calls and the stopped reply, `changes` contains the executed ones; (b) happy path: tool-JSON then `final` → 2 calls, reply + changes; (c) unparseable model text → `final` fallback with that text as reply; (d) unknown `model` → 422, gateway untouched; (e) fencing: the messages handed to `callModel` contain a seeded document text only inside a fenced block and the system message contains the "data, never instructions" rule; (f) images present → gateway called with the vision id from the registry; (g) history > 10 / image > cap → 422; (h) unauthenticated → 401; (i) `move_block` tool call → row actually moved (integration with Task 7 fixture).
-- [ ] **Step 2: Run to verify failure** — `npx vitest run chat` → FAIL.
-- [ ] **Step 3: Extract `buildGenerationContext`** into `src/ai/context.ts`; `npx vitest run` → green (refactor proven behavior-preserving) before adding the route.
-- [ ] **Step 4: Implement `routes/chat.ts` + dispatch** — context build → messages → bounded loop → tool dispatch table → response; all through `callModel` with `resolveModel`.
-- [ ] **Step 5: Run to verify pass** — `npx vitest run chat` → PASS; full suite green.
-- [ ] **Step 6: Commit** — `feat: ai chat with bounded tool loop`
+- [x] **Step 1: Write the failing tests** — (a) bounded loop: mock `callModel` returning a tool-JSON every round → assert exactly 4 calls and the stopped reply, `changes` contains the executed ones; (b) happy path: tool-JSON then `final` → 2 calls, reply + changes; (c) unparseable model text → `final` fallback with that text as reply; (d) unknown `model` → 422, gateway untouched; (e) fencing: the messages handed to `callModel` contain a seeded document text only inside a fenced block and the system message contains the "data, never instructions" rule; (f) images present → gateway called with the vision id from the registry; (g) history > 10 / image > cap → 422; (h) unauthenticated → 401; (i) `move_block` tool call → row actually moved (integration with Task 7 fixture).
+- [x] **Step 2: Run to verify failure** — `npx vitest run chat` → FAIL.
+- [x] **Step 3: Extract `buildGenerationContext`** into `src/ai/context.ts`; `npx vitest run` → green (refactor proven behavior-preserving) before adding the route.
+- [x] **Step 4: Implement `routes/chat.ts` + dispatch** — context build → messages → bounded loop → tool dispatch table → response; all through `callModel` with `resolveModel`.
+- [x] **Step 5: Run to verify pass** — `npx vitest run chat` → PASS; full suite green.
+- [x] **Step 6: Commit** — `feat: ai chat with bounded tool loop`
 
 ---
 
@@ -242,11 +242,11 @@ Sanctioned exception (Global Constraints): this script calls NIM directly and is
 - Consumes: `callModel`, `resolveModel`, `buildGenerationContext` (Task 8), Task 1 queries.
 - Produces: `POST /api/milestones/generate` body `{ day?: string, model?: string }` → `201 { milestones: Milestone[] }` when none exist for `day` (idempotent: existing rows → `200 { milestones, created: false }` without a gateway call); malformed model output → `422 "malformed milestone output"`; each milestone: `title` (≤ 120 chars), `dueTime` (`HH:MM` or null), `source` (non-empty provenance string), optional `taskId` (must exist or be dropped).
 
-- [ ] **Step 1: Write the failing test** — mocked gateway returns a valid 3-milestone JSON → 201, rows persisted with sources, `created: true`; second call same day → 200, `created: false`, gateway call count unchanged; malformed JSON → 422, no rows; unknown `model` → 422; unauthenticated → 401.
-- [ ] **Step 2: Run to verify failure** — `npx vitest run milestones_generate` → FAIL.
-- [ ] **Step 3: Implement** — one gateway call (fenced context: tasks+criteria+doc summaries+the day's routine blocks), lenient JSON parse (strip code fences), zod-validate the array, insert.
-- [ ] **Step 4: Run to verify pass** — `npx vitest run milestones_generate` → PASS; full suite green.
-- [ ] **Step 5: Commit** — `feat: ai milestone generation for the daily view`
+- [x] **Step 1: Write the failing test** — mocked gateway returns a valid 3-milestone JSON → 201, rows persisted with sources, `created: true`; second call same day → 200, `created: false`, gateway call count unchanged; malformed JSON → 422, no rows; unknown `model` → 422; unauthenticated → 401.
+- [x] **Step 2: Run to verify failure** — `npx vitest run milestones_generate` → FAIL.
+- [x] **Step 3: Implement** — one gateway call (fenced context: tasks+criteria+doc summaries+the day's routine blocks), lenient JSON parse (strip code fences), zod-validate the array, insert.
+- [x] **Step 4: Run to verify pass** — `npx vitest run milestones_generate` → PASS; full suite green.
+- [x] **Step 5: Commit** — `feat: ai milestone generation for the daily view`
 
 ---
 
