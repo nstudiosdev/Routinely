@@ -73,6 +73,11 @@ The AI gets **all user capabilities as tools** (spec: "the AI can make changes t
 - **Vision check**: `nemotron-3.5-super-vl-120b-a12b` answers a real image query (test image) — gates the VL slot.
 - Output: `docs/designs/…bake-off-report` (results table) + registry default update.
 
+**Outcome (2026-12-07, real NIM run — `docs/designs/2026-12-07-model-bakeoff.md`):**
+- Winner: `nvidia/nemotron-3-ultra-550b-a55b` (2/2 passed, median 73.4 s) over `nvidia/nemotron-3.5-lightning-30b-a3b` (2/2, median 81.9 s — tie broken on latency); `nemotron-3-nano-omni-30b-a3b-reasoning` 1/2 (fixed-event overlap in run 1); `google/gemma-3-12b-it` 0/2 (chat route 404s though listed in `/v1/models`); `mistralai/mistral-large-4-1t-a52b` 0/2 and `z-ai/glm-5.3-flash` 0/2 (both timed out at 300 s on the real prompt; glm also times out on a trivial prompt).
+- Vision slot **confirmed**: `nvidia/nemotron-3.5-super-vl-120b-a12b` described the deterministic 64×64 red test PNG in 1.95 s ("…bright red color…").
+- The winner is the incumbent, so `DEFAULT_MODEL` in `worker/src/ai/gateway.ts` is unchanged (already `nvidia/nemotron-3-ultra-550b-a55b`).
+
 ## 6. Testing doctrine — important tests only
 
 New unit tests limited to: chat route (mocked gateway: bounded tool loop, allowlist rejection, fencing), milestones routes, off-timings routes, model preference round-trip. Existing 99 tests stay green. No coverage targets, no mock gold-plating.
