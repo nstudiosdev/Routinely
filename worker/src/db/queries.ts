@@ -869,3 +869,77 @@ export async function listMilestoneDocumentsForDay(
     filename: row.filename,
   }));
 }
+
+/** Row shape of `schedule_blocks` as `updateScheduleBlock` returns it. */
+export interface ScheduleBlockRecord {
+  id: string;
+  routineId: string;
+  taskId: string | null;
+  /** 0 = Sunday … 6 = Saturday (day_of_week). */
+  day: number;
+  /** 'HH:MM' */
+  start: string;
+  /** 'HH:MM' */
+  end: string;
+  kind: "fixed" | "flexible";
+}
+
+// Mutable ScheduleBlock fields only — `id`/`routineId` are immutable, so every
+// key here maps to a fixed column name (never interpolated from input).
+const SCHEDULE_BLOCK_PATCH_COLUMNS: Record<string, string> = {
+  day: "day_of_week",
+  start: "start_time",
+  end: "end_time",
+};
+
+/**
+ * Applies a partial update and returns the fresh row; `null` when the id does
+ * not exist. This is the ONLY writer of existing schedule blocks (plan Task 7
+ * move/resize ops persist through it), mirroring `updateFixedEvent`.
+ */
+export async function updateScheduleBlock(
+  env: Env,
+  id: string,
+  patch: Partial<Pick<ScheduleBlockRecord, "day" | "start" | "end">>,
+): Promise<ScheduleBlockRecord | null> {
+  const assignments: string[] = [];
+  const values: unknown[] = [];
+  for (const [field, column] of Object.entries(SCHEDULE_BLOCK_PATCH_COLUMNS)) {
+    if (field in patch) {
+      assignments.push(`${column} = ?`);
+      values.push(patch[field as keyof Pick<ScheduleBlockRecord, "day" | "start" | "end">]);
+    }
+  }
+  if (assignments.length > 0) {
+    await env.DB.prepare(
+      `UPDATE schedule_blocks SET ${assignments.join(", ")} WHERE id = ?`,
+    )
+      .bind(...values, id)
+      .run();
+  }
+  const row = await env.DB.prepare(
+    `SELECT id, routine_id, task_id, day_of_week, start_time, end_time, kind
+     FROM schedule_blocks WHERE id = ?`,
+  )
+    .bind(id)
+    .first<{
+      id: string;
+      routine_id: string;
+      task_id: string | null;
+      day_of_week: number;
+      start_time: string;
+      end_time: string;
+      kind: string;
+    }>();
+  return row
+    ? {
+        id: row.id,
+        routineId: row.routine_id,
+        taskId: row.task_id,
+        day: row.day_of_week,
+        start: row.start_time,
+        end: row.end_time,
+        kind: row.kind as "fixed" | "flexible",
+      }
+    : null;
+}
