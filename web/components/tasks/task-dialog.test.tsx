@@ -105,4 +105,30 @@ describe("task-dialog", () => {
       buildUpdatePatch(ORIGINAL, { ...BASE_FIELDS, title: "Algorithms redo", amount: "5" }),
     ).toEqual({ title: "Algorithms redo", estHoursPerWeek: 5 });
   });
+
+  // Attach-flow gap (Task 4 review): the paperclip buffers `extractDocument`
+  // `{ filename, text }` outputs in `documents`; submit lands each one via
+  // `addTaskDocument(task.id, { filename, text })` after create/update.
+  it("attach flow: buffered documents land via addTaskDocument with {filename, text}", async () => {
+    const deps = mockDeps();
+    const { task } = await submitTaskDialog({
+      mode: { kind: "create" },
+      fields: BASE_FIELDS,
+      documents: [
+        { filename: "notes.txt", text: "solve problems 1-4" },
+        { filename: "plan.md", text: "# Week 3" },
+      ],
+      deps,
+    });
+    expect(task.id).toBe("task-9");
+    expect(deps.addTaskDocument).toHaveBeenCalledTimes(2);
+    expect(deps.addTaskDocument).toHaveBeenNthCalledWith(1, "task-9", {
+      filename: "notes.txt",
+      text: "solve problems 1-4",
+    });
+    expect(deps.addTaskDocument).toHaveBeenNthCalledWith(2, "task-9", {
+      filename: "plan.md",
+      text: "# Week 3",
+    });
+  });
 });

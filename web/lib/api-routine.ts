@@ -6,11 +6,10 @@
 //   startMinutes }`, resize `{ startMinutes?, endMinutes? }`)
 // - `POST /api/routines/generate`             → draft or `needs_questions`
 // - `POST /api/routines/:id/regenerate`      → same shape, new version
-// - `POST /api/routines/:id/accept`          → `204` (empty body, so `fetch`
-//   rides directly like `deleteTask` — `api.ts` is frozen and only parses JSON)
+// - `POST /api/routines/:id/accept`          → `204` (empty body, resolved
+//   to void by the guarded `apiRequest<void>` path)
 
-import { apiRequest, ApiError } from "./api.ts";
-import { getToken, clearToken } from "./token-store.ts";
+import { apiRequest } from "./api.ts";
 
 export type RoutineBlockKind = "fixed" | "flexible";
 
@@ -91,34 +90,8 @@ export async function regenerateRoutine(
   );
 }
 
-// Accept answers 204 with an empty body, which `apiRequest` cannot parse
-// (`response.json()` on no content); `api.ts` is frozen by the plan, so the
-// accept rides `fetch` directly under the same bearer/401 contract.
+// Accept answers 204 with an empty body, which `apiRequest<void>` resolves
+// to void via the guarded empty-body path in `api.ts`.
 export async function acceptRoutine(routineId: string): Promise<void> {
-  const headers = new Headers({ "Content-Type": "application/json" });
-  const token = getToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-
-  const response = await fetch(`/api/routines/${routineId}/accept`, {
-    method: "POST",
-    headers,
-  });
-  if (response.status === 204) return;
-  if (response.status === 401) {
-    clearToken();
-    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
-      window.dispatchEvent(new CustomEvent("auth:unauthorized"));
-    }
-  }
-  let message = `Request failed with status ${response.status}`;
-  try {
-    const data: unknown = await response.json();
-    if (typeof data === "object" && data !== null && "error" in data) {
-      const detail = (data as { error: unknown }).error;
-      if (typeof detail === "string" && detail.length > 0) message = detail;
-    }
-  } catch {
-    // Non-JSON error body — keep the status-derived message.
-  }
-  throw new ApiError(message, response.status);
+  await apiRequest<void>("POST", `/routines/${routineId}/accept`);
 }

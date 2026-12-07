@@ -7,13 +7,10 @@
 // - `PATCH  /api/offtimes/:id` → `200 { fixedEvent }` (404 unknown id, 422)
 // - `DELETE /api/offtimes/:id` → `204` (404 unknown id)
 //
-// The JSON-body routes ride the frozen `apiRequest` client; DELETE answers
-// 204 with an empty body (which `response.json()` cannot parse), so it rides
-// `fetch` directly under the same bearer/401 contract — the exact precedent
-// `lib/api-tasks.ts#deleteTask` sets for 204/no-body routes.
+// The JSON-body routes ride the guarded `apiRequest` client; DELETE answers
+// 204 with an empty body, which `apiRequest<void>` resolves to void.
 
-import { apiRequest, ApiError } from "./api.ts";
-import { getToken, clearToken } from "./token-store.ts";
+import { apiRequest } from "./api.ts";
 
 /** One recurring off-timing frame — the worker's `FixedEventRecord` verbatim. */
 export interface Offtime {
@@ -57,30 +54,5 @@ export async function updateOfftime(
 }
 
 export async function deleteOfftime(id: string): Promise<void> {
-  const headers = new Headers({ "Content-Type": "application/json" });
-  const token = getToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-
-  const response = await fetch(`/api/offtimes/${id}`, {
-    method: "DELETE",
-    headers,
-  });
-  if (response.status === 204) return;
-  if (response.status === 401) {
-    clearToken();
-    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
-      window.dispatchEvent(new CustomEvent("auth:unauthorized"));
-    }
-  }
-  let message = `Request failed with status ${response.status}`;
-  try {
-    const data: unknown = await response.json();
-    if (typeof data === "object" && data !== null && "error" in data) {
-      const detail = (data as { error: unknown }).error;
-      if (typeof detail === "string" && detail.length > 0) message = detail;
-    }
-  } catch {
-    // Non-JSON error body — keep the status-derived message.
-  }
-  throw new ApiError(message, response.status);
+  await apiRequest<void>("DELETE", `/offtimes/${id}`);
 }

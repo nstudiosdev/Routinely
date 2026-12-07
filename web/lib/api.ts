@@ -17,6 +17,9 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 // by next.config.ts, so the browser stays same-origin (no CORS anywhere).
 // A 401 clears the session token and emits `auth:unauthorized` on `window`
 // (Task 3 listens for it to land on /login without a redirect loop).
+// A 204/empty body carries no JSON, so it resolves `undefined` instead of
+// calling `response.json()` (which throws on no content): `apiRequest<void>`
+// is the single pattern for all no-body routes (DELETE, accept).
 export async function apiRequest<T>(
   method: HttpMethod,
   path: string,
@@ -35,7 +38,11 @@ export async function apiRequest<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-  const data: unknown = await response.json();
+  const data: unknown =
+    typeof response.text === "function"
+      ? await readJsonBody(response)
+      : ((await response.json()) as unknown);
+
   if (!response.ok) {
     if (response.status === 401) {
       clearToken();
@@ -51,4 +58,24 @@ export async function apiRequest<T>(
     throw new ApiError(message, response.status);
   }
   return data as T;
+}
+
+/**
+ * Parses the JSON body, or `undefined` when the response carries no content
+ * (204, `content-length: 0`, or an empty body — `response.json()` throws on
+ * all three). A corrupt body on a success response re-throws the SyntaxError
+ * exactly as before; on an error response it resolves `undefined` so the
+ * caller gets the status-derived `ApiError` (the old direct-fetch precedent).
+ */
+async function readJsonBody(response: Response): Promise<unknown> {
+  if (response.status === 204) return undefined;
+  if (response.headers.get("content-length") === "0") return undefined;
+  const text = await response.text();
+  if (text === "") return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (error) {
+    if (response.ok) throw error;
+    return undefined;
+  }
 }
