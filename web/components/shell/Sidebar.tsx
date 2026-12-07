@@ -2,6 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAuth, type AuthProfile } from "../../lib/auth-provider";
+
+function initialsFor(profile: AuthProfile | null): string {
+  const display = (profile?.name ?? profile?.email ?? "").trim();
+  const letters = display.replace(/[^A-Za-z]/g, "");
+  return letters.slice(0, 2).toUpperCase() || "?";
+}
 
 const ITEMS = [
   {
@@ -54,6 +61,8 @@ export default function Sidebar({
   onExpand: () => void;
 }) {
   const pathname = usePathname();
+  const { status, profile } = useAuth();
+  const signedIn = status === "authenticated";
   return (
     <aside className="sidebar">
       <button className="side-reopen" aria-label="Open the menu" onClick={onExpand}>
@@ -91,16 +100,17 @@ export default function Sidebar({
           ))}
         </nav>
         <div className="spacer"></div>
-        {/* Identity slot — Task 3 wires the real profile + sign-out here. */}
+        {/* Identity slot: neutral placeholder when signed out, live profile when signed in. */}
         <Link
-          href="/account"
-          className={pathname.startsWith("/account") ? "user active" : "user"}
-          aria-label="Account"
-          title="Account"
+          href={signedIn ? "/account" : "/login"}
+          className={pathname.startsWith("/account") && signedIn ? "user active" : "user"}
+          aria-label={signedIn ? "Account" : "Sign in"}
+          title={signedIn ? "Account" : "Sign in"}
         >
-          <div className="avatar">NK</div>
+          <div className="avatar">{signedIn ? initialsFor(profile) : "?"}</div>
           <div className="who">
-            Nafiz K.<span>pnasim999@gmail.com</span>
+            {signedIn ? (profile?.name ?? profile?.email ?? "Account") : "Sign in"}
+            <span>{signedIn ? (profile?.email ?? "") : "Continue with Google"}</span>
           </div>
           <svg className="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="m9 6 6 6-6 6" />
