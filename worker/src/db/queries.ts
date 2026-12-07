@@ -605,3 +605,144 @@ export async function listReplanFeedback(
     .map((row) => ({ blockId: row.block_id, reason: row.reason }))
     .reverse(); // chronological for the prompt
 }
+
+// Milestones -----------------------------------------------------------------
+
+const MILESTONE_COLUMNS = `id, task_id, day, title, due_time, source, done, created_at`;
+
+interface MilestoneRow {
+  id: string;
+  task_id: string | null;
+  day: string;
+  title: string;
+  due_time: string | null;
+  source: string;
+  done: number; // INTEGER 0/1, mapped to boolean on read
+  created_at: string;
+}
+
+/** Insert shape for a daily milestone (spec §3.4). */
+export interface NewMilestone {
+  taskId: string | null;
+  day: string;
+  title: string;
+  dueTime: string | null;
+  source: string;
+}
+
+export interface Milestone extends NewMilestone {
+  id: string;
+  done: boolean;
+  createdAt: string;
+}
+
+function toMilestone(row: MilestoneRow): Milestone {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    day: row.day,
+    title: row.title,
+    dueTime: row.due_time,
+    source: row.source,
+    done: row.done !== 0,
+    createdAt: row.created_at,
+  };
+}
+
+export async function insertMilestone(env: Env, m: NewMilestone): Promise<Milestone> {
+  const milestone: Milestone = {
+    ...m,
+    id: crypto.randomUUID(),
+    done: false,
+    createdAt: new Date().toISOString(),
+  };
+  await env.DB.prepare(
+    `INSERT INTO milestones (${MILESTONE_COLUMNS})
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      milestone.id,
+      milestone.taskId,
+      milestone.day,
+      milestone.title,
+      milestone.dueTime,
+      milestone.source,
+      0,
+      milestone.createdAt,
+    )
+    .run();
+  return milestone;
+}
+
+/** Every milestone of one calendar day, oldest first. */
+export async function listMilestonesForDay(env: Env, day: string): Promise<Milestone[]> {
+  const rows = await env.DB.prepare(
+    `SELECT ${MILESTONE_COLUMNS} FROM milestones WHERE day = ? ORDER BY rowid`,
+  )
+    .bind(day)
+    .all<MilestoneRow>();
+  return rows.results.map(toMilestone);
+}
+
+export async function countMilestonesForDay(env: Env, day: string): Promise<number> {
+  const row = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM milestones WHERE day = ?",
+  )
+    .bind(day)
+    .first<{ count: number }>();
+  return row?.count ?? 0;
+}
+
+/** Reads one milestone by id; `null` when it does not exist. */
+export async function getMilestone(env: Env, id: string): Promise<Milestone | null> {
+  const row = await env.DB.prepare(
+    `SELECT ${MILESTONE_COLUMNS} FROM milestones WHERE id = ?`,
+  )
+    .bind(id)
+    .first<MilestoneRow>();
+  return row ? toMilestone(row) : null;
+}
+
+export async function setMilestoneDone(
+  env: Env,
+  id: string,
+  done: boolean,
+): Promise<void> {
+  await env.DB.prepare("UPDATE milestones SET done = ? WHERE id = ?")
+    .bind(done ? 1 : 0, id)
+    .run();
+}
+
+/** Stores the extracted text of one proof document (client-extracted only). */
+export async function insertMilestoneDocument(
+  env: Env,
+  d: { milestoneId: string; filename: string; text: string },
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO milestone_documents (milestone_id, filename, text, created_at)
+     VALUES (?, ?, ?, ?)`,
+  )
+    .bind(d.milestoneId, d.filename, d.text, new Date().toISOString())
+    .run();
+}
+
+/** Proof documents of one milestone, oldest first (chip data). */
+export async function listMilestoneDocuments(
+  env: Env,
+  milestoneId: string,
+): Promise<Array<{ id: string; filename: string; createdAt: string }>> {
+  // milestone_documents has no id column (plan Task 1 schema); the row's
+  // stable rowid serves as the document id the interface exposes.
+  const rows = await env.DB.prepare(
+    `SELECT CAST(rowid AS TEXT) AS id, filename, created_at
+     FROM milestone_documents
+     WHERE milestone_id = ? ORDER BY rowid`,
+  )
+    .bind(milestoneId)
+    .all<{ id: string; filename: string; created_at: string }>();
+  return rows.results.map((row) => ({
+    id: row.id,
+    filename: row.filename,
+    createdAt: row.created_at,
+  }));
+}
