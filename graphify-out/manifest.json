@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "worker/src/index.ts": {
-    "mtime": 1796621638.3179686,
-    "seen": 1796622810.7118044,
-    "ast_hash": "f899f3b560663e4c28d5adb119d54fa8",
+    "mtime": 1796622828.944198,
+    "seen": 1796630723.5818284,
+    "ast_hash": "4fae669ee109275815ea538fbd5f283c",
     "semantic_hash": ""
   },
   "worker/test/health.test.ts": {
@@ -348,15 +348,15 @@
     "semantic_hash": ""
   },
   "worker/src/routes/routines.ts": {
-    "mtime": 1796390737.0697813,
-    "seen": 1796449974.5442004,
-    "ast_hash": "445d2a9ac36a7803e6d69841a581f243",
+    "mtime": 1796630562.0098822,
+    "seen": 1796630723.5818284,
+    "ast_hash": "25b450362e7e0c40c3dff8b4f56b6adc",
     "semantic_hash": ""
   },
   "worker/src/routes/settings.ts": {
-    "mtime": 1796392950.4946923,
-    "seen": 1796449974.5442004,
-    "ast_hash": "3fce5dc6f8154eb104be965271511447",
+    "mtime": 1796624102.241792,
+    "seen": 1796630723.5818284,
+    "ast_hash": "d82d561a44a7e93c17e61b61553165de",
     "semantic_hash": ""
   },
   "worker/src/validate/fixer.ts": {
@@ -402,9 +402,9 @@
     "semantic_hash": ""
   },
   "worker/test/settings_routes.test.ts": {
-    "mtime": 1796392869.9695413,
-    "seen": 1796449974.5442004,
-    "ast_hash": "86069d540e5d112803d5202c83eee34f",
+    "mtime": 1796624189.9002519,
+    "seen": 1796630723.5818284,
+    "ast_hash": "24c6fd3b84a9005cba4f8adfde864572",
     "semantic_hash": ""
   },
   "worker/test/summarize.test.ts": {
@@ -450,15 +450,15 @@
     "semantic_hash": ""
   },
   "docs/specs/2026-12-07-nextjs-pivot-backend-design.md": {
-    "mtime": 1796616828.0487611,
-    "seen": 1796621587.9751058,
-    "ast_hash": "93a4cd4aeb8ed92757aabf29a1f5c426",
+    "mtime": 1796631614.6532738,
+    "seen": 1796631802.7175817,
+    "ast_hash": "937a52e90e9cf25e3e4becf9a791e808",
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-07-phase-b-backend-prep.md": {
-    "mtime": 1796622121.7806413,
-    "seen": 1796622810.7133188,
-    "ast_hash": "55383ae00040c2836267235db7f127f4",
+    "mtime": 1796630494.398483,
+    "seen": 1796630723.5818284,
+    "ast_hash": "4a10a27104d22638bedbbde4d529ba95",
     "semantic_hash": ""
   },
   "worker/migrations/0001_init.sql": {
@@ -489,6 +489,42 @@
     "mtime": 1796622742.3990169,
     "seen": 1796622810.7133188,
     "ast_hash": "a798f10f2c33a378f2e739be77f9fb48",
+    "semantic_hash": ""
+  },
+  "worker/scripts/bakeoff.mjs": {
+    "mtime": 1796626014.515604,
+    "seen": 1796630723.5818284,
+    "ast_hash": "160a3b95696f47b6e4f976998d05a8d6",
+    "semantic_hash": ""
+  },
+  "worker/src/ai/models.ts": {
+    "mtime": 1796631535.777153,
+    "seen": 1796631802.7175817,
+    "ast_hash": "c3598cd952654382393bd8a47068df6a",
+    "semantic_hash": ""
+  },
+  "worker/src/routes/milestones.ts": {
+    "mtime": 1796622820.2244375,
+    "seen": 1796630723.5818284,
+    "ast_hash": "a21738cf2e593864e65167b278a27158",
+    "semantic_hash": ""
+  },
+  "worker/test/models.test.ts": {
+    "mtime": 1796631463.490252,
+    "seen": 1796631802.7175817,
+    "ast_hash": "5a1066f45bedcede7964a86bbb2f81d7",
+    "semantic_hash": ""
+  },
+  "worker/test/routines_model.test.ts": {
+    "mtime": 1796631492.259397,
+    "seen": 1796631802.7175817,
+    "ast_hash": "2f617350f3c0adca643f8013909bbb5c",
+    "semantic_hash": ""
+  },
+  "docs/designs/2026-12-07-model-bakeoff.md": {
+    "mtime": 1796631614.6522741,
+    "seen": 1796631802.7175817,
+    "ast_hash": "5cdedf4f1a59f727e28a9853f4766726",
     "semantic_hash": ""
   },
   "worker/package-lock.json": {
