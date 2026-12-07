@@ -163,4 +163,36 @@ describe("POST /api/routines/generate — client model selection (Task 6)", () =
       "nvidia/nemotron-3.5-bolt-e4b",
     );
   });
+
+  // Task 6.6 (reviewer ruling): the ≤3 validation-fixer calls must honor the
+  // selected model too — generation/repair already did, the fixer did not.
+  it("generate with model → a violating draft sends EVERY callModel (incl. the fixer's) that id", async () => {
+    const taskId = await createTask("Learn guitar");
+    // Two strictly-overlapping flexible blocks → exactly one `overlap`
+    // violation, so performGeneration enters the bounded fixer loop. The
+    // reply is not a patch shape, so each fixer iteration is a no-op and the
+    // loop runs to its cap of 3: 1 generate call + 3 fixer calls.
+    const overlapping = JSON.stringify({
+      blocks: [
+        { taskId, day: 1, start: "09:00", end: "11:00", kind: "flexible" },
+        { taskId, day: 1, start: "10:00", end: "12:00", kind: "flexible" },
+      ],
+    });
+    callModelMock.mockResolvedValue(overlapping);
+
+    const generated = await post("/api/routines/generate", {
+      body: { model: "nvidia/nemotron-3.5-bolt-e4b" },
+    });
+
+    expect(generated.status).toBe(200);
+    expect(generated.body.status).toBe("draft");
+    // Proof the fix loop actually ran (iterations 0 would mean it never did).
+    expect(generated.body.iterations).toBe(3);
+    expect(callModelMock).toHaveBeenCalledTimes(4);
+    callModelMock.mock.calls.forEach((call, index) => {
+      expect(call[0].model, `callModel #${index}`).toBe(
+        "nvidia/nemotron-3.5-bolt-e4b",
+      );
+    });
+  });
 });

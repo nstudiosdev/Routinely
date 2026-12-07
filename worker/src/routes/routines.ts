@@ -139,9 +139,10 @@ async function invokeFixLoop(
   tasks: Task[],
   settings: UserSettings,
   env: Env,
+  model?: string,
 ): Promise<FixLoopResult> {
   try {
-    return await runValidationLoop(blocks, fixed, tasks, settings, env);
+    return await runValidationLoop(blocks, fixed, tasks, settings, env, model);
   } catch (error) {
     if (error instanceof RateLimitedError) throw new HttpError(429, "rate_limited");
     throw new HttpError(502, "generation_failed");
@@ -328,7 +329,14 @@ async function performGeneration(
   );
   let finalBlocks: NewScheduleBlock[] = draftBlocks;
   if (residual.length > 0) {
-    const fix = await invokeFixLoop(draftBlocks, fixedEvents, tasks, userSettings, env);
+    const fix = await invokeFixLoop(
+      draftBlocks,
+      fixedEvents,
+      tasks,
+      userSettings,
+      env,
+      options.model,
+    );
     iterations = fix.iterations;
     residual = fix.residual;
     finalBlocks = fix.blocks.map((block) => {

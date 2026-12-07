@@ -268,6 +268,7 @@ export async function runValidationLoop(
   tasks: Task[],
   settings: UserSettings,
   env: Env,
+  model?: string,
 ): Promise<FixLoopResult> {
   let current = blocks;
   let residual = validateRoutine(current, fixed, tasks, settings);
@@ -277,7 +278,10 @@ export async function runValidationLoop(
   for (let i = 0; i < MAX_FIX_ITERATIONS && residual.length > 0; i++) {
     iterations += 1;
     const raw = await callModel(
-      { messages: buildFixMessages(current, residual, fixed, tasks, settings) },
+      {
+        messages: buildFixMessages(current, residual, fixed, tasks, settings),
+        model,
+      },
       env,
     );
     const patch = parsePatch(raw, new Map(current.map((b) => [b.id, b])));
