@@ -6,6 +6,7 @@ import {
 } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { issueSession } from "../src/middleware/auth";
+import { DEFAULT_MODEL_ID } from "../src/ai/models";
 import type { Env } from "../src/env";
 
 // GET/PUT /api/settings (Task 11) — same harness pattern as tasks_routes.test.ts.
@@ -23,7 +24,11 @@ function jsonHeaders(): Record<string, string> {
 }
 
 interface SettingsBody {
-  settings: { availableHoursStart: string; availableHoursEnd: string };
+  settings: {
+    availableHoursStart: string;
+    availableHoursEnd: string;
+    model: string;
+  };
 }
 
 async function getSettings(): Promise<{ status: number; body: SettingsBody }> {
@@ -96,7 +101,11 @@ describe("GET/PUT /api/settings", () => {
 
     expect(result.status).toBe(200);
     expect(result.body).toEqual({
-      settings: { availableHoursStart: "", availableHoursEnd: "" },
+      settings: {
+        availableHoursStart: "",
+        availableHoursEnd: "",
+        model: DEFAULT_MODEL_ID,
+      },
     });
   });
 
@@ -113,7 +122,11 @@ describe("GET/PUT /api/settings", () => {
     const get = await getSettings();
     expect(get.status).toBe(200);
     expect(get.body).toEqual({
-      settings: { availableHoursStart: "07:00", availableHoursEnd: "23:00" },
+      settings: {
+        availableHoursStart: "07:00",
+        availableHoursEnd: "23:00",
+        model: DEFAULT_MODEL_ID,
+      },
     });
 
     // The row is keyed by the session's subject — one profile per user.

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Env } from "../env";
 import { getProfileSettings, setProfileSettings } from "../db/queries";
+import { DEFAULT_MODEL_ID, resolveModel } from "../ai/models";
 import {
   HttpError,
   requireAuth,
@@ -15,7 +16,7 @@ import {
  * validator and fixer parse (validate/rules.ts `toMinutes`), so a value the
  * API accepts is a value every downstream rule can read.
  */
-const hhmmSchema = z
+export const hhmmSchema = z
   .string()
   .regex(/^\d{2}:\d{2}$/, 'must be "HH:MM"')
   .refine(
@@ -30,10 +31,15 @@ const hhmmSchema = z
  * settings form keeps start before end, and an inverted window is harmless
  * server-side (validateRoutine skips the capacity rule for a window it
  * cannot order rather than inventing violations).
+ *
+ * `model` is optional (Task 4): when present it is validated against the
+ * `REGISTRY` allowlist (`resolveModel`, unknown → 422) and merged into
+ * `profiles.settings`; when absent the stored preference is left untouched.
  */
 const settingsBodySchema = z.object({
   availableHoursStart: hhmmSchema,
   availableHoursEnd: hhmmSchema,
+  model: z.string().optional(),
 });
 
 function validationMessage(error: z.ZodError): string {
@@ -66,6 +72,20 @@ function readEdge(settings: Record<string, unknown>, key: string): string {
   return typeof settings[key] === "string" ? (settings[key] as string) : "";
 }
 
+/**
+ * The stored model preference: a non-string reads as unset (→ default), and a
+ * value the allowlist no longer holds also falls back to the default so GET
+ * always answers with a registry-valid id.
+ */
+function readModel(settings: Record<string, unknown>): string {
+  const raw = typeof settings.model === "string" ? settings.model : undefined;
+  try {
+    return resolveModel(raw).id;
+  } catch {
+    return DEFAULT_MODEL_ID;
+  }
+}
+
 // Handlers --------------------------------------------------------------------
 
 async function getSettings(env: Env, session: Session): Promise<Response> {
@@ -74,6 +94,7 @@ async function getSettings(env: Env, session: Session): Promise<Response> {
     settings: {
       availableHoursStart: readEdge(stored, "availableHoursStart"),
       availableHoursEnd: readEdge(stored, "availableHoursEnd"),
+      model: readModel(stored),
     },
   });
 }
@@ -86,9 +107,15 @@ async function putSettings(
   const parsed = settingsBodySchema.safeParse(await parseBody(request));
   if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
 
+  // Unknown model → 422 before anything is persisted (allowlist, spec §3.2).
+  const { model, ...hours } = parsed.data;
+  if (model !== undefined) resolveModel(model);
+
   // Merge, never replace: `profiles.settings` also carries future keys
   // (stated restrictions, spec §4) that this body does not know about.
-  await setProfileSettings(env, session.sub, parsed.data);
+  // `model` joins the write only when the body sent it, so an hours-only PUT
+  // preserves the stored preference.
+  await setProfileSettings(env, session.sub, model === undefined ? hours : { ...hours, model });
   return Response.json({
     settings: {
       availableHoursStart: parsed.data.availableHoursStart,
@@ -100,13 +127,16 @@ async function putSettings(
 // Route -----------------------------------------------------------------------
 
 /**
- * Available-hours window (Task 11), session-protected:
+ * Available-hours window (Task 11) + model preference (Task 4),
+ * session-protected:
  *
  * - `GET /api/settings` → `200 { settings: { availableHoursStart,
- *        availableHoursEnd } }` — "" for each edge when nothing is stored.
- * - `PUT /api/settings` `{ availableHoursStart, availableHoursEnd }` →
- *   `200 { settings }` (422 on a non-HH:MM value or a missing field) —
- *   merged into `profiles.settings`, other keys preserved.
+ *        availableHoursEnd, model } }` — "" for each edge when nothing is
+ *        stored; `model` defaults to `DEFAULT_MODEL_ID` when unset.
+ * - `PUT /api/settings` `{ availableHoursStart, availableHoursEnd, model? }`
+ *   → `200 { settings }` (422 on a non-HH:MM value, a missing field, or an
+ *   unknown `model`) — merged into `profiles.settings`, other keys preserved;
+ *   an hours-only body leaves the stored `model` untouched.
  *
  * `HttpError`s thrown here are mapped to JSON `{ error }` bodies by the
  * router in `src/index.ts`.
