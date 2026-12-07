@@ -504,9 +504,9 @@
     "semantic_hash": ""
   },
   "worker/src/routes/milestones.ts": {
-    "mtime": 1796622820.2244375,
-    "seen": 1796630723.5818284,
-    "ast_hash": "a21738cf2e593864e65167b278a27158",
+    "mtime": 1796644578.9515204,
+    "seen": 1796644884.9170098,
+    "ast_hash": "72d72b8bc3299c9a1350bdaad0f6ce1a",
     "semantic_hash": ""
   },
   "worker/test/models.test.ts": {
@@ -555,6 +555,12 @@
     "mtime": 1796637739.3789375,
     "seen": 1796643202.330484,
     "ast_hash": "c43d4533d6c4081160788ffb3471483a",
+    "semantic_hash": ""
+  },
+  "worker/test/milestones_generate.test.ts": {
+    "mtime": 1796644626.5847468,
+    "seen": 1796644884.9170098,
+    "ast_hash": "34e861f1704f88f8937f2131ec3c51cc",
     "semantic_hash": ""
   },
   "worker/package-lock.json": {
