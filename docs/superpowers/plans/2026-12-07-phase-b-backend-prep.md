@@ -51,7 +51,7 @@ Failure modes the spec implies but no single task's happy path exercises — eac
   - `getMilestone(env: Env, id: string): Promise<Milestone | null>`
   - `setMilestoneDone(env: Env, id: string, done: boolean): Promise<void>`
   - `insertMilestoneDocument(env: Env, d: { milestoneId: string; filename: string; text: string }): Promise<void>`
-  - `listMilestoneDocuments(env: Env, milestoneId: string): Promise<Array<{ id: string; filename: string; createdAt: string }>>`
+  - `listMilestoneDocuments(env: Env, milestoneId: string): Promise<Array<{ id: string; filename: string; createdAt: string }>>` — `id` is `CAST(rowid AS TEXT)` (review ruling 2026-12-07: schema has no `id` column by design; rowid is stable for append-only cascade-deleted rows; add `id TEXT PRIMARY KEY` in a later migration only if cross-session document-level ops ever need it)
 
 - [ ] **Step 1: Write the failing test** — `worker/test/milestones.test.ts`: insert a milestone (`day: "2026-12-07"`, `dueTime: "12:00"`, `source: "from acceptance criteria"`), list it for that day, count = 1 (0 for another day), tick → `done === true` persists across a fresh read, insert + list a proof document with `filename: "proof.pdf"`.
 - [ ] **Step 2: Run to verify failure** — `cd worker && npx vitest run milestones` → FAIL (table missing).

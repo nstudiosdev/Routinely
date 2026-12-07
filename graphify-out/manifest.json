@@ -120,9 +120,9 @@
     "semantic_hash": ""
   },
   "worker/src/db/queries.ts": {
-    "mtime": 1796392968.2305443,
-    "seen": 1796449974.5442004,
-    "ast_hash": "4078c8e5a614e81f718ad1e309c50555",
+    "mtime": 1796620558.949772,
+    "seen": 1796621587.9630978,
+    "ast_hash": "f42e98857c85c7ea7bb47af524b6f0d2",
     "semantic_hash": ""
   },
   "worker/test/tasks_db.test.ts": {
@@ -420,15 +420,45 @@
     "semantic_hash": ""
   },
   "docs/checklists/2026-12-03-phase-a-local-web.md": {
-    "mtime": 1796465741.9517753,
-    "seen": 1796531776.9808059,
-    "ast_hash": "234246e615be291cc610e75e8ad18da2",
+    "mtime": 1796546235.8658664,
+    "seen": 1796621587.9741058,
+    "ast_hash": "545fa0bd67a7a9e80e1ac6ec4ef8b29f",
     "semantic_hash": ""
   },
   "docs/checklists/fixtures/e2e-sample.pdf": {
     "mtime": 1796451549.085173,
     "seen": 1796531776.9808059,
     "ast_hash": "f35d82030b6fe9569529ebf94036a796",
+    "semantic_hash": ""
+  },
+  "worker/test/milestones.test.ts": {
+    "mtime": 1796620425.7904842,
+    "seen": 1796621587.9711046,
+    "ast_hash": "3ca28af3f3bc1ba625276fe585ed70a9",
+    "semantic_hash": ""
+  },
+  "worker/test/offtimes.test.ts": {
+    "mtime": 1796621543.964502,
+    "seen": 1796621587.9711046,
+    "ast_hash": "c43986490a2fa56c04b7d54837f4453f",
+    "semantic_hash": ""
+  },
+  "docs/designs/2026-12-06-nextjs-ui-mockup.html": {
+    "mtime": 1796611466.7495122,
+    "seen": 1796621587.9741058,
+    "ast_hash": "9e196d1bd2e09d12b859dabfcebddc93",
+    "semantic_hash": ""
+  },
+  "docs/specs/2026-12-07-nextjs-pivot-backend-design.md": {
+    "mtime": 1796616828.0487611,
+    "seen": 1796621587.9751058,
+    "ast_hash": "93a4cd4aeb8ed92757aabf29a1f5c426",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/plans/2026-12-07-phase-b-backend-prep.md": {
+    "mtime": 1796621079.7069683,
+    "seen": 1796621587.9751058,
+    "ast_hash": "a596bbdcd3a5d4450d78a075b88d383b",
     "semantic_hash": ""
   },
   "worker/package-lock.json": {
