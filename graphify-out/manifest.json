@@ -42,9 +42,9 @@
     "semantic_hash": ""
   },
   "worker/src/index.ts": {
-    "mtime": 1796392991.1177344,
-    "seen": 1796449974.5442004,
-    "ast_hash": "c1857cc4d6d23b5c3b02da5b6bf9f249",
+    "mtime": 1796621638.3179686,
+    "seen": 1796622810.7118044,
+    "ast_hash": "f899f3b560663e4c28d5adb119d54fa8",
     "semantic_hash": ""
   },
   "worker/test/health.test.ts": {
@@ -120,9 +120,9 @@
     "semantic_hash": ""
   },
   "worker/src/db/queries.ts": {
-    "mtime": 1796620558.949772,
-    "seen": 1796621587.9630978,
-    "ast_hash": "f42e98857c85c7ea7bb47af524b6f0d2",
+    "mtime": 1796622782.7112882,
+    "seen": 1796622810.7118044,
+    "ast_hash": "8661e26c901d8d9ae4b52509c077c4b8",
     "semantic_hash": ""
   },
   "worker/test/tasks_db.test.ts": {
@@ -456,9 +456,39 @@
     "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-07-phase-b-backend-prep.md": {
-    "mtime": 1796621079.7069683,
-    "seen": 1796621587.9751058,
-    "ast_hash": "a596bbdcd3a5d4450d78a075b88d383b",
+    "mtime": 1796622121.7806413,
+    "seen": 1796622810.7133188,
+    "ast_hash": "55383ae00040c2836267235db7f127f4",
+    "semantic_hash": ""
+  },
+  "worker/migrations/0001_init.sql": {
+    "mtime": 1796360933.3785431,
+    "seen": 1796622810.7118044,
+    "ast_hash": "eb7f78ffd0abb47288ca1eb31bbef34d",
+    "semantic_hash": ""
+  },
+  "worker/migrations/0002_document_intake.sql": {
+    "mtime": 1796360936.8742726,
+    "seen": 1796622810.7118044,
+    "ast_hash": "2e36c8e2f4a93fc6e3ed98f66a01e705",
+    "semantic_hash": ""
+  },
+  "worker/migrations/0003_milestones.sql": {
+    "mtime": 1796620472.9594047,
+    "seen": 1796622810.7118044,
+    "ast_hash": "211bfae1453cd515ab88be250edbecb1",
+    "semantic_hash": ""
+  },
+  "worker/src/routes/offtimes.ts": {
+    "mtime": 1796621629.2352247,
+    "seen": 1796622810.7118044,
+    "ast_hash": "b075d665634643bbbbf02d0e6229335f",
+    "semantic_hash": ""
+  },
+  "worker/test/milestones_routes.test.ts": {
+    "mtime": 1796622742.3990169,
+    "seen": 1796622810.7133188,
+    "ast_hash": "a798f10f2c33a378f2e739be77f9fb48",
     "semantic_hash": ""
   },
   "worker/package-lock.json": {
