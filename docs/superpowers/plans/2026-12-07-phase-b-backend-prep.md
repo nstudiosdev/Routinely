@@ -20,6 +20,7 @@
 - Routes throw `HttpError`; the router in `src/index.ts` is the single place they become `{ error }` JSON. All new routes sit behind `requireAuth` via the existing `contextFor(request, env)` adapter.
 - Local-first: migrations apply with `npx wrangler d1 migrations apply routine-db` (local). No cloud resources.
 - **Important tests only** (user directive): exactly the tests each task names — no coverage chasing, no extra mocks.
+- **Graph before files:** for architecture/cross-file questions (blast radius, who calls what), query the knowledge graph FIRST — MCP `tools.graphify.query_graph` with `project_path: F:\Context_Based_Routine_Creator`, CLI `graphify` as fallback. Known gap: `.sql` migrations are NOT indexed (`tree_sitter_sql` uninstalled) — read migration files directly.
 
 ## Review Focus
 
