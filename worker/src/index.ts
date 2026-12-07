@@ -2,6 +2,7 @@ import type { Env } from "./env";
 import { HttpError } from "./middleware/auth";
 import { handleAuthSession } from "./routes/auth";
 import { handleDocuments, DOCUMENTS_PATH } from "./routes/documents";
+import { handleOfftimes } from "./routes/offtimes";
 import { handleRoutines, ROUTINES_PATH } from "./routes/routines";
 import { handleSettings } from "./routes/settings";
 import { handleTasks } from "./routes/tasks";
@@ -71,6 +72,13 @@ export default {
       } else if (url.pathname === "/api/settings") {
         // Available-hours window (GET / PUT) — Task 11.
         response = await handleSettings(request, env);
+      } else if (
+        url.pathname === "/api/offtimes" ||
+        url.pathname.startsWith("/api/offtimes/")
+      ) {
+        // Off-timings CRUD (fixed events) — plan Task 2, before the tasks
+        // catch-all below.
+        response = await handleOfftimes(request, env);
       } else if (
         url.pathname === "/api/tasks" ||
         url.pathname.startsWith("/api/tasks/")

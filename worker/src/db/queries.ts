@@ -360,21 +360,21 @@ export interface FixedEventRecord {
   bufferAfterMinutes: number;
 }
 
-export async function listFixedEvents(env: Env): Promise<FixedEventRecord[]> {
-  const rows = await env.DB.prepare(
-    `SELECT id, title, recur_rule, start_time, duration_minutes,
-            buffer_before_minutes, buffer_after_minutes
-     FROM fixed_events ORDER BY rowid`,
-  ).all<{
-    id: string;
-    title: string;
-    recur_rule: string;
-    start_time: string;
-    duration_minutes: number;
-    buffer_before_minutes: number;
-    buffer_after_minutes: number;
-  }>();
-  return rows.results.map((row) => ({
+interface FixedEventRow {
+  id: string;
+  title: string;
+  recur_rule: string;
+  start_time: string;
+  duration_minutes: number;
+  buffer_before_minutes: number;
+  buffer_after_minutes: number;
+}
+
+const FIXED_EVENT_COLUMNS = `id, title, recur_rule, start_time, duration_minutes,
+  buffer_before_minutes, buffer_after_minutes`;
+
+function toFixedEvent(row: FixedEventRow): FixedEventRecord {
+  return {
     id: row.id,
     title: row.title,
     recurRule: row.recur_rule,
@@ -382,7 +382,97 @@ export async function listFixedEvents(env: Env): Promise<FixedEventRecord[]> {
     durationMinutes: row.duration_minutes,
     bufferBeforeMinutes: row.buffer_before_minutes,
     bufferAfterMinutes: row.buffer_after_minutes,
-  }));
+  };
+}
+
+export async function listFixedEvents(env: Env): Promise<FixedEventRecord[]> {
+  const rows = await env.DB.prepare(
+    `SELECT ${FIXED_EVENT_COLUMNS} FROM fixed_events ORDER BY rowid`,
+  ).all<FixedEventRow>();
+  return rows.results.map(toFixedEvent);
+}
+
+/** Insert shape for a fixed event (off-timings POST, plan Task 2). */
+export interface NewFixedEvent {
+  title: string;
+  recurRule: string;
+  startTime: string;
+  durationMinutes: number;
+  bufferBeforeMinutes: number;
+  bufferAfterMinutes: number;
+}
+
+export async function insertFixedEvent(
+  env: Env,
+  event: NewFixedEvent,
+): Promise<FixedEventRecord> {
+  const created: FixedEventRecord = { ...event, id: crypto.randomUUID() };
+  await env.DB.prepare(
+    `INSERT INTO fixed_events (${FIXED_EVENT_COLUMNS})
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      created.id,
+      created.title,
+      created.recurRule,
+      created.startTime,
+      created.durationMinutes,
+      created.bufferBeforeMinutes,
+      created.bufferAfterMinutes,
+    )
+    .run();
+  return created;
+}
+
+// Mutable FixedEvent fields only — `id` is immutable, so every key here maps
+// to a fixed column name (never interpolated from input).
+const FIXED_EVENT_PATCH_COLUMNS: Record<string, string> = {
+  title: "title",
+  recurRule: "recur_rule",
+  startTime: "start_time",
+  durationMinutes: "duration_minutes",
+  bufferBeforeMinutes: "buffer_before_minutes",
+  bufferAfterMinutes: "buffer_after_minutes",
+};
+
+/**
+ * Applies a partial update and returns the fresh row; `null` when the id does
+ * not exist (the caller turns that into a 404).
+ */
+export async function updateFixedEvent(
+  env: Env,
+  id: string,
+  patch: Partial<Omit<FixedEventRecord, "id">>,
+): Promise<FixedEventRecord | null> {
+  const assignments: string[] = [];
+  const values: unknown[] = [];
+  for (const [field, column] of Object.entries(FIXED_EVENT_PATCH_COLUMNS)) {
+    if (field in patch) {
+      assignments.push(`${column} = ?`);
+      values.push(patch[field as keyof Omit<FixedEventRecord, "id">]);
+    }
+  }
+  if (assignments.length > 0) {
+    await env.DB.prepare(
+      `UPDATE fixed_events SET ${assignments.join(", ")} WHERE id = ?`,
+    )
+      .bind(...values, id)
+      .run();
+  }
+  const row = await env.DB.prepare(
+    `SELECT ${FIXED_EVENT_COLUMNS} FROM fixed_events WHERE id = ?`,
+  )
+    .bind(id)
+    .first<FixedEventRow>();
+  return row ? toFixedEvent(row) : null;
+}
+
+/** Deletes one fixed event; `false` when the id did not exist (→ 404). */
+export async function deleteFixedEvent(env: Env, id: string): Promise<boolean> {
+  const result = await env.DB.prepare("DELETE FROM fixed_events WHERE id = ?")
+    .bind(id)
+    .run();
+  return result.meta.changes > 0;
 }
 
 // Profiles --------------------------------------------------------------------
