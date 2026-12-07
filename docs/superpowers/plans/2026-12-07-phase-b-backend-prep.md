@@ -170,6 +170,20 @@ Sanctioned exception (Global Constraints): this script calls NIM directly and is
 
 ---
 
+### Task 6.5 (AMENDMENT, user-approved 2026-12-07): Registry → nemotron-only
+
+**Why:** the live probe (`GET /v1/models` → 9 nemotron models, test-called each) confirmed every general-purpose nemotron chat model responds on this account, while all three non-nemotron candidates are dead: `google/gemma-3-12b-it` (404 ×2), `mistralai/mistral-large-4-1t-a52b` / `z-ai/glm-5.3-flash` (300 s timeout ×2, trivial prompt). `nvidia/nemotron-3.5-bolt-e4b` is active and was missing. User decision: nemotron-only registry.
+
+**Sequencing:** MUST run after Task 6 (its test uses `gemma` as the valid-ID example — this task swaps that reference too).
+
+**Files:** `worker/src/ai/models.ts` (REGISTRY: drop gemma/mistral/glm, add `nvidia/nemotron-3.5-bolt-e4b` as text; `DEFAULT_MODEL_ID` unchanged = ultra), `worker/test/models.test.ts` (pinned `resolveModel("google/gemma-3-12b-it")` assertion → a present ID), `worker/test/routines_model.test.ts` (gemma → present nemotron ID), `docs/specs/2026-12-07-nextjs-pivot-backend-design.md` §5 (candidate list outcome), optionally `docs/designs/2026-12-07-model-bakeoff.md` (probe addendum).
+
+- [ ] **Step 1: Edit registry + test IDs + spec §5** (probe evidence: ledger 2026-12-07 nemotron probe entry)
+- [ ] **Step 2: `npx vitest run`** → full suite green
+- [ ] **Step 3: Commit** — `feat: nemotron-only model registry`
+
+---
+
 ### Task 7: Schedule ops — move & resize rules
 
 **Files:**
