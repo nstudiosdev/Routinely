@@ -1,6 +1,7 @@
 import type { Env } from "./env";
 import { HttpError } from "./middleware/auth";
 import { handleAuthSession } from "./routes/auth";
+import { handleChat } from "./routes/chat";
 import { handleDocuments, DOCUMENTS_PATH } from "./routes/documents";
 import { handleMilestones } from "./routes/milestones";
 import { handleOfftimes } from "./routes/offtimes";
@@ -87,6 +88,10 @@ export default {
         // Daily milestones (list / tick / proof documents) — plan Task 3,
         // before the tasks catch-all below.
         response = await handleMilestones(request, env);
+      } else if (request.method === "POST" && url.pathname === "/api/chat") {
+        // AI chat with the bounded tool loop (plan Task 8) — before the tasks
+        // catch-all below.
+        response = await handleChat(request, env);
       } else if (
         url.pathname === "/api/tasks" ||
         url.pathname.startsWith("/api/tasks/")

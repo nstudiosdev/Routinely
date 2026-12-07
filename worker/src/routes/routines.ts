@@ -8,16 +8,11 @@ import {
 } from "../ai/gateway";
 import {
   acceptRoutine,
-  getDocsForTasks,
-  getProfileSettings,
   getRoutine,
   getScheduleBlock,
   insertReplanFeedback,
   insertRoutine,
   insertScheduleBlocks,
-  listFixedEvents,
-  listReplanFeedback,
-  listTasks,
   type NewScheduleBlock,
   type Task,
 } from "../db/queries";
@@ -34,8 +29,12 @@ import {
   REPAIR_MESSAGE,
   buildGenerationMessages,
   parseModelOutput,
-  type GenerationContext,
 } from "../ai/prompts";
+import {
+  buildGenerationContext,
+  toUserSettings,
+  type GenerationContext,
+} from "../ai/context";
 import { HttpError, requireAuth, type Context, type Session } from "../middleware/auth";
 import { resolveModel } from "../ai/models";
 
@@ -190,28 +189,10 @@ export function daysOfRecurRule(recurRule: string): number[] {
   return days.size > 0 ? [...days] : [...ALL_DAYS];
 }
 
-function toUserSettings(settings: Record<string, unknown>): UserSettings {
-  const read = (key: string): string =>
-    typeof settings[key] === "string" ? (settings[key] as string) : "";
-  return {
-    availableHoursStart: read("availableHoursStart"),
-    availableHoursEnd: read("availableHoursEnd"),
-  };
-}
-
-function availableHoursOf(
-  settings: Record<string, unknown>,
-): { start: string; end: string } | null {
-  const window = toUserSettings(settings);
-  return window.availableHoursStart !== "" && window.availableHoursEnd !== ""
-    ? { start: window.availableHoursStart, end: window.availableHoursEnd }
-    : null;
-}
-
 // Generation flow -------------------------------------------------------------
-
-/** How many `replan_feedback` reasons are embedded in the prompt (last N). */
-const REPLAN_FEEDBACK_LIMIT = 10;
+// The context assembly (the five reads + the snapshot) was extracted VERBATIM
+// into `ai/context.ts` in plan Task 8 — `buildGenerationContext` returns the
+// same rows in the same order, so this flow (and its tests) behave identically.
 
 interface GenerationOptions {
   answers: string[];
@@ -238,38 +219,18 @@ async function performGeneration(
   session: Session,
   options: GenerationOptions,
 ): Promise<Response> {
-  const tasks = await listTasks(env);
-  const documents = await getDocsForTasks(env, tasks.map((task) => task.id));
-  const fixedRows = await listFixedEvents(env);
-  const settings = await getProfileSettings(env, session.sub);
-  const feedback = await listReplanFeedback(env, REPLAN_FEEDBACK_LIMIT);
-
-  const fixedEvents: FixedEvent[] = fixedRows.map((row) => ({
-    id: row.id,
-    title: row.title,
-    days: daysOfRecurRule(row.recurRule),
-    start: row.startTime,
-    durationMinutes: row.durationMinutes,
-    bufferBeforeMinutes: row.bufferBeforeMinutes,
-    bufferAfterMinutes: row.bufferAfterMinutes,
-  }));
-
-  const context: GenerationContext = {
+  // Extracted context assembly (ai/context.ts) — same five reads, same
+  // mappings, same snapshot; only `answers` stays request-scoped here.
+  const built = await buildGenerationContext(env, session);
+  const {
     tasks,
     documents,
-    fixedEvents: fixedRows.map((row) => ({
-      title: row.title,
-      recurRule: row.recurRule,
-      start: row.startTime,
-      durationMinutes: row.durationMinutes,
-      bufferBeforeMinutes: row.bufferBeforeMinutes,
-      bufferAfterMinutes: row.bufferAfterMinutes,
-    })),
+    fixedEventRows: fixedRows,
     settings,
-    availableHours: availableHoursOf(settings),
     feedback,
-    answers: options.answers,
-  };
+    weekdayFixedEvents: fixedEvents,
+  } = built;
+  const context: GenerationContext = { ...built, answers: options.answers };
 
   const taskIds = new Set(tasks.map((task) => task.id));
   const messages = buildGenerationMessages(context);
