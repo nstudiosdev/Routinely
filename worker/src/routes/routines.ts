@@ -37,20 +37,24 @@ import {
   type GenerationContext,
 } from "../ai/prompts";
 import { HttpError, requireAuth, type Context, type Session } from "../middleware/auth";
+import { resolveModel } from "../ai/models";
 
 // Schemas ---------------------------------------------------------------------
 
 /**
  * Body accepted by `POST /api/routines/generate` (and `…/regenerate`):
  * optional `{ answers?: string[] }` — the user's replies to a previous
- * `needs_questions` round (spec §4: answers feed back; at most one round).
- * An absent body is valid.
+ * `needs_questions` round (spec §4: answers feed back; at most one round) —
+ * and optional `{ model?: string }`, a registry id validated against the
+ * REGISTRY allowlist before anything is generated (spec §3.2). An absent
+ * body is valid.
  */
 const generateBodySchema = z.object({
   answers: z
     .array(z.string().min(1).max(2_000))
     .max(10)
     .optional(),
+  model: z.string().optional(),
 });
 
 /** Body accepted by `POST /api/routines/:id/blocks/:blockId/unrealistic`. */
@@ -92,6 +96,19 @@ async function parseBody(request: Request): Promise<unknown> {
 /** Adapter: router-level `Request` → the minimal `Context` `requireAuth` takes. */
 function contextFor(request: Request, env: Env): Context {
   return { req: { header: (name) => request.headers.get(name) }, env };
+}
+
+/**
+ * Task 6: a client-sent model id resolved against the REGISTRY allowlist —
+ * a known id → its canonical spec id, an unknown id → `HttpError(422)` thrown
+ * HERE, before `performGeneration` runs (the gateway is never called).
+ *
+ * The default-path rule: an ABSENT `model` stays `undefined` — `ModelRequest.
+ * model` is left unset so the gateway applies its own default. `resolveModel`'s
+ * default id is deliberately NOT substituted for "no preference".
+ */
+function resolveRequestedModel(id: string | undefined): string | undefined {
+  return id === undefined ? undefined : resolveModel(id).id;
 }
 
 /**
@@ -199,6 +216,12 @@ interface GenerationOptions {
   answers: string[];
   /** Set when regenerating from an existing routine (traceability). */
   regeneratedFrom?: string;
+  /**
+   * Client-selected registry id (already validated by `resolveRequestedModel`);
+   * `undefined` = no preference — the `ModelRequest.model` field then stays
+   * `undefined` and the gateway applies its own default.
+   */
+  model?: string;
 }
 
 /**
@@ -250,7 +273,7 @@ async function performGeneration(
   const taskIds = new Set(tasks.map((task) => task.id));
   const messages = buildGenerationMessages(context);
 
-  let raw = await invokeModel({ messages }, env);
+  let raw = await invokeModel({ messages, model: options.model }, env);
   let outcome = parseModelOutput(raw, taskIds);
   if (outcome === null) {
     // Exactly one bounded repair re-call, then stop — never a retry loop.
@@ -258,7 +281,7 @@ async function performGeneration(
       ...messages,
       { role: "user", content: REPAIR_MESSAGE },
     ];
-    raw = await invokeModel({ messages: repair }, env);
+    raw = await invokeModel({ messages: repair, model: options.model }, env);
     outcome = parseModelOutput(raw, taskIds);
     if (outcome === null) throw new HttpError(422, "generation_failed");
   }
@@ -364,7 +387,12 @@ async function generateRoutine(
 ): Promise<Response> {
   const parsed = generateBodySchema.safeParse(await parseOptionalBody(request));
   if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
-  return performGeneration(env, session, { answers: parsed.data.answers ?? [] });
+  // Unknown model → 422 here, BEFORE performGeneration (gateway never called).
+  const model = resolveRequestedModel(parsed.data.model);
+  return performGeneration(env, session, {
+    answers: parsed.data.answers ?? [],
+    model,
+  });
 }
 
 async function regenerateRoutine(
@@ -379,12 +407,15 @@ async function regenerateRoutine(
 
   const parsed = generateBodySchema.safeParse(await parseOptionalBody(request));
   if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+  // Same rule as generate: unknown model → 422 before any model call.
+  const model = resolveRequestedModel(parsed.data.model);
 
   // New version via the normal insert path (MAX(version)+1); the old row is
   // never mutated — it stays readable (spec §4: regenerations never destroy
   // history).
   return performGeneration(env, session, {
     answers: parsed.data.answers ?? [],
+    model,
     regeneratedFrom: existing.id,
   });
 }
