@@ -74,27 +74,120 @@ async function fetchWithTimeout(
   try {
     return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
-    // Name check (not instanceof): the abort reason crosses runtime realms in
-    // tests and mocks, where instanceof DOMException may not hold.
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      (error as { name?: unknown }).name === "AbortError"
-    ) {
+    if (isAbortError(error)) {
       throw new HttpError(502, "model gateway timeout");
     }
     throw error;
   }
 }
 
-export async function callModel(req: ModelRequest, env: Env): Promise<string> {
+/**
+ * Name check (not instanceof): the abort reason crosses runtime realms in
+ * tests and mocks, where instanceof DOMException may not hold. A timeout that
+ * fires while a streamed body is being read must map exactly like a fetch
+ * timeout (Task 13-A: the 120 s bound still covers the whole stream).
+ */
+function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { name?: unknown }).name === "AbortError"
+  );
+}
+
+/** Callback invoked with each assistant token as it arrives from NIM. */
+export type DeltaCallback = (text: string) => void;
+
+/**
+ * Reads an SSE completion body (`stream: true`) to its end, forwarding every
+ * `choices[0].delta.content` piece through `onDelta` and returning the full
+ * assembled string — the same value the non-streaming path gets from
+ * `choices[0].message.content`, so callers parse one shape only.
+ */
+async function readEventStream(
+  response: Response,
+  onDelta: DeltaCallback,
+): Promise<string> {
+  const body = response.body;
+  if (body === null) throw new Error("Malformed NIM stream: empty body");
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let messageContent: string | undefined;
+
+  const consumeLine = (line: string): void => {
+    if (!line.startsWith("data:")) return;
+    const data = line.slice("data:".length).trim();
+    if (data === "" || data === "[DONE]") return;
+    let payload: {
+      choices?: Array<{
+        delta?: { content?: unknown };
+        message?: { content?: unknown };
+      }>;
+    };
+    try {
+      payload = JSON.parse(data) as typeof payload;
+    } catch {
+      return; // A malformed event line is skipped, never fatal.
+    }
+    const choice = payload.choices?.[0];
+    if (typeof choice?.message?.content === "string") {
+      messageContent = choice.message.content;
+    }
+    const delta = choice?.delta?.content;
+    if (typeof delta === "string" && delta !== "") {
+      content += delta;
+      onDelta(delta);
+    }
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        consumeLine(buffer.slice(0, newline).replace(/\r$/, ""));
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf("\n");
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer !== "") consumeLine(buffer.replace(/\r$/, ""));
+  } catch (error) {
+    if (isAbortError(error)) throw new HttpError(502, "model gateway timeout");
+    throw error;
+  }
+
+  // Some gateways emit the whole answer in a trailing `message` instead of
+  // deltas; use it (and stream it as one delta) so no reply is ever lost.
+  if (content === "" && typeof messageContent === "string" && messageContent !== "") {
+    onDelta(messageContent);
+    return messageContent;
+  }
+  if (content === "") throw new Error("Malformed NIM stream: no content deltas");
+  return content;
+}
+
+export async function callModel(
+  req: ModelRequest,
+  env: Env,
+  onDelta?: DeltaCallback,
+): Promise<string> {
   const { cacheKey } = req;
 
   // 1. Response cache: an identical cacheKey is served with no bucket permit
   //    and no upstream call.
   if (cacheKey !== undefined) {
     const hit = await env.CACHE.get(cacheKey);
-    if (hit !== null) return hit;
+    if (hit !== null) {
+      // A streaming caller still receives the cached text (one delta).
+      onDelta?.(hit);
+      return hit;
+    }
   }
 
   // 2. Local token bucket — rejected calls never reach upstream and are never
@@ -115,10 +208,13 @@ export async function callModel(req: ModelRequest, env: Env): Promise<string> {
     }
   }
 
+  // `stream` is present ONLY for the opt-in streaming path (Task 13-A): the
+  // non-streaming request body stays byte-identical.
   const body = JSON.stringify({
     model: req.model ?? env.NIM_MODEL ?? DEFAULT_MODEL,
     messages: req.messages,
     ...(req.maxTokens !== undefined && { max_tokens: req.maxTokens }),
+    ...(onDelta !== undefined && { stream: true }),
   });
 
   const response = await fetchWithTimeout(
@@ -139,6 +235,17 @@ export async function callModel(req: ModelRequest, env: Env): Promise<string> {
     throw new Error(`NIM request failed with status ${response.status}`);
   }
 
+  // 5. Streaming: assemble the SSE deltas into the same full string. Any
+  //    failure mid-stream surfaces as a thrown error, exactly like the
+  //    non-streaming path.
+  if (onDelta !== undefined) {
+    const content = await readEventStream(response, onDelta);
+    if (cacheKey !== undefined) {
+      await env.CACHE.put(cacheKey, content, { expirationTtl: CACHE_TTL_SECONDS });
+    }
+    return content;
+  }
+
   const payload = (await response.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
@@ -147,7 +254,7 @@ export async function callModel(req: ModelRequest, env: Env): Promise<string> {
     throw new Error("Malformed NIM response: missing choices[0].message.content");
   }
 
-  // 5. Cache the success body under cacheKey (KV TTL 300s; in prod the gateway
+  // 6. Cache the success body under cacheKey (KV TTL 300s; in prod the gateway
   //    is asked for the same TTL via cf-aig-cache-ttl).
   if (cacheKey !== undefined) {
     await env.CACHE.put(cacheKey, content, { expirationTtl: CACHE_TTL_SECONDS });

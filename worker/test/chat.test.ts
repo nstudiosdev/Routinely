@@ -17,6 +17,7 @@ import {
   type NewScheduleBlock,
   type TaskDraft,
 } from "../src/db/queries";
+import { DAY_OF_WEEK_LABELS } from "../src/validate/rules";
 import type { Env } from "../src/env";
 
 // The chat route's ONE model path is mocked — never real NIM (same pattern as
@@ -83,6 +84,32 @@ interface Change {
 
 function changesOf(body: Record<string, unknown>): Change[] {
   return body.changes as Change[];
+}
+
+/** POST helper returning the raw Response (streaming assertions need headers). */
+async function postRaw(body: unknown): Promise<Response> {
+  return SELF.fetch(url("/api/chat"), {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify(body),
+  });
+}
+
+interface SseEvent {
+  type: string;
+  [key: string]: unknown;
+}
+
+/** Splits an SSE body into its one-JSON-object-per-`data:` line events. */
+function parseSse(text: string): SseEvent[] {
+  return text
+    .split("\n\n")
+    .map((chunk) => chunk.trim())
+    .filter((chunk) => chunk.length > 0)
+    .map((chunk) => {
+      expect(chunk.startsWith("data: ")).toBe(true);
+      return JSON.parse(chunk.slice("data: ".length)) as SseEvent;
+    });
 }
 
 // Task-7 fixture (ops.test.ts): routine with blocks (Mon 10:00–12:00) and a
@@ -167,10 +194,19 @@ describe("POST /api/chat", () => {
   it("(a) always-tool mock → exactly 4 calls, stopped reply, every executed change kept", async () => {
     // A tool that succeeds on every round: round 4's tool IS executed, then the
     // loop stops without a fifth call (round-accounting ruling, Task 8 brief).
-    callModelMock.mockResolvedValue(
+    // Distinct args per round: the duplicate-tool guard (Task 13-B) would
+    // otherwise collapse the repeated call into one execution.
+    const windows = [
+      { start: "07:00", end: "22:00" },
+      { start: "08:00", end: "22:00" },
+      { start: "09:00", end: "22:00" },
+      { start: "10:00", end: "22:00" },
+    ];
+    let round = 0;
+    callModelMock.mockImplementation(async () =>
       JSON.stringify({
         tool: "update_available_hours",
-        args: { start: "07:00", end: "22:00" },
+        args: windows[round++ % windows.length],
       }),
     );
 
@@ -192,7 +228,7 @@ describe("POST /api/chat", () => {
       .bind("google-sub-1")
       .first<{ settings: string }>();
     expect(JSON.parse(row!.settings)).toMatchObject({
-      availableHoursStart: "07:00",
+      availableHoursStart: "10:00",
       availableHoursEnd: "22:00",
     });
   });
@@ -413,5 +449,143 @@ describe("POST /api/chat", () => {
       start_time: "09:45",
       end_time: "11:45",
     });
+  });
+
+  it("(j) the same tool call every round executes ONCE, one change, no duplicate row", async () => {
+    // Live diagnosis (Task 13-B): lightning repeated one identical call in
+    // every round — move_block ran 4× and create_offtime inserted twice.
+    const args = {
+      title: "Standup",
+      recurRule: "FREQ=WEEKLY;BYDAY=MO",
+      startTime: "07:30",
+      durationMinutes: 30,
+    };
+    callModelMock.mockResolvedValue(JSON.stringify({ tool: "create_offtime", args }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "block standup every monday at 7:30" }),
+    });
+
+    expect(chat.status).toBe(200);
+    // Rounds still bounded at 4 calls — the guard changes execution, not bounds.
+    expect(callModelMock).toHaveBeenCalledTimes(4);
+    const changes = changesOf(chat.body);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].tool).toBe("create_offtime");
+
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM fixed_events").first<{
+      n: number;
+    }>();
+    expect(count!.n).toBe(1);
+
+    // The repeated round is told, inside the fence, that the call already ran.
+    const note = messagesOf(1).at(-1)!;
+    expect(note.role).toBe("user");
+    expect(note.content).toContain("<tool_result>");
+    expect(note.content).toContain("already executed this exact call");
+    expect(note.content).toContain("</tool_result>");
+  });
+
+  it("(k) the system prompt states today's UTC date and weekday name", async () => {
+    callModelMock.mockResolvedValue(JSON.stringify({ final: "You have two blocks." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "What is on my schedule today?" }),
+    });
+
+    expect(chat.status).toBe(200);
+    const system = messagesOf(0).find((message) => message.role === "system")!;
+    // Same UTC date the milestone/day defaults derive (resolveDay).
+    const now = new Date();
+    expect(system.content).toContain(now.toISOString().slice(0, 10));
+    expect(system.content).toContain(DAY_OF_WEEK_LABELS[now.getUTCDay()]);
+  });
+
+  it("(l) stream:true → SSE deltas, tool event after execution, terminal done", async () => {
+    const toolReply = JSON.stringify({
+      tool: "create_task",
+      args: { title: "Streamed task", type: "hobby" },
+    });
+    const finalReply = JSON.stringify({ final: "Created it streaming." });
+    callModelMock
+      .mockImplementationOnce(async (_req, _env, onDelta) => {
+        onDelta?.(toolReply.slice(0, 20));
+        onDelta?.(toolReply.slice(20));
+        return toolReply;
+      })
+      .mockImplementationOnce(async (_req, _env, onDelta) => {
+        onDelta?.(finalReply);
+        return finalReply;
+      });
+
+    const response = await postRaw({ message: "add a hobby task", stream: true });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+
+    const events = parseSse(await response.text());
+    const deltas = events.filter((event) => event.type === "delta");
+    expect(deltas.map((event) => event.text).join("")).toBe(toolReply + finalReply);
+
+    // Exactly one tool event, emitted after the tool actually executed...
+    const toolEvents = events.filter((event) => event.type === "tool");
+    expect(toolEvents).toHaveLength(1);
+    expect(toolEvents[0]).toMatchObject({ type: "tool", tool: "create_task" });
+    expect(typeof toolEvents[0].summary).toBe("string");
+    // ...and it comes after at least one delta but before the terminal event.
+    const toolIndex = events.indexOf(toolEvents[0]);
+    expect(toolIndex).toBeGreaterThan(0);
+    expect(toolIndex).toBeLessThan(events.length - 1);
+
+    const done = events.at(-1)!;
+    expect(done.type).toBe("done");
+    expect(done.reply).toBe("Created it streaming.");
+    expect(done.stopped).toBe(false);
+    const changes = done.changes as Change[];
+    expect(changes).toHaveLength(1);
+    expect(changes[0].tool).toBe("create_task");
+
+    const task = await env.DB.prepare("SELECT title FROM tasks").first<{ title: string }>();
+    expect(task!.title).toBe("Streamed task");
+  });
+
+  it("(m) stream:true keeps pre-stream errors as JSON status codes, not SSE", async () => {
+    // Unknown model is rejected BEFORE the stream opens: still 422 JSON.
+    const response = await postRaw({ message: "hi", model: "../evil", stream: true });
+
+    expect(response.status).toBe(422);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(((await response.json()) as Record<string, unknown>).error).toBe("unknown model");
+    expect(callModelMock).not.toHaveBeenCalled();
+  });
+
+  it("(n) stream:true surfaces a mid-stream model failure as a terminal error event", async () => {
+    callModelMock.mockRejectedValue(new Error("upstream exploded"));
+
+    const response = await postRaw({ message: "hi", stream: true });
+
+    // The stream already committed 200; the failure is an SSE event, not a 502.
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+
+    const events = parseSse(await response.text());
+    expect(events).toHaveLength(1);
+    expect(events[0]).toEqual({ type: "error", message: "chat_failed" });
+  });
+
+  it("(o) stream:true on the round cap still ends with done{stopped:true} and deduped changes", async () => {
+    const args = { title: "Walk", recurRule: "FREQ=DAILY", startTime: "18:00", durationMinutes: 30 };
+    callModelMock.mockResolvedValue(JSON.stringify({ tool: "create_offtime", args }));
+
+    const response = await postRaw({ message: "walk daily at 6", stream: true });
+    const events = parseSse(await response.text());
+
+    expect(events.filter((event) => event.type === "tool")).toHaveLength(1);
+    const done = events.at(-1)!;
+    expect(done.type).toBe("done");
+    expect(done.reply).toBe("Stopped: too many steps this message.");
+    expect(done.stopped).toBe(true);
+    expect(done.changes as Change[]).toHaveLength(1);
+    expect(callModelMock).toHaveBeenCalledTimes(4);
   });
 });
