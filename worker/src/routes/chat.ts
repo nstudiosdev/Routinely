@@ -11,8 +11,8 @@ import { moveBlock, resizeBlock } from "../ai/ops";
 import { REGISTRY, resolveModel } from "../ai/models";
 import { buildGenerationMessages } from "../ai/prompts";
 import {
+  deleteAllRoutines,
   deleteFixedEvent,
-  deleteRoutine,
   deleteTask,
   getTask,
   insertFixedEvent,
@@ -239,7 +239,7 @@ A reply that is not valid JSON in one of those shapes is taken as your final ans
 const TOOL_TABLE = `Tools (args in braces; all fields required unless marked ?):
 - move_block {blockId, day, startMinutes} — day: ${DAY_HELP}; startMinutes counts from midnight on a 15-minute grid.
 - resize_block {blockId, startMinutes?, endMinutes?}
-- reset_routine {} — remove the latest routine and its blocks; the schedule grid goes back to its empty state. Use this whenever the user wants to remove/delete/clear the routine.
+- reset_routine {} — remove ALL routine versions and their blocks; the schedule grid goes back to its empty state. Use this whenever the user wants to remove/delete/clear the routine.
 - generate_routine {} — generate a brand-new draft routine from the user's tasks, off-times and profile. Use this for "make me a new routine" (including right after reset_routine). It may come back with questions instead of a routine.
 - regenerate_routine {} — create a new version of the latest routine (keeps the old one).
 - accept_routine {} — make the latest routine the active one.
@@ -380,20 +380,17 @@ async function runTool(
       );
     }
     case "reset_routine": {
-      const routine = await findLatestRoutine(env);
+      // Task 16.5: deleting only the max-version row left older versions
+      // behind, so the grid reappeared showing them. A reset removes EVERY
+      // version (each version's blocks go with it by FK cascade).
+      const removed = await deleteAllRoutines(env);
       // 404-ish semantics as a fenced result: "there is nothing to remove"
       // is information for the model, not a failure of the request.
-      if (routine === null) throw new HttpError(404, "no routine to reset");
-      await deleteRoutine(env, routine.id);
-      return ok(
-        {
-          routineId: routine.id,
-          version: routine.version,
-          removed: true,
-          note: "routine deleted with all of its blocks; the schedule grid will show its empty state",
-        },
-        `removed routine (version ${routine.version})`,
-      );
+      if (removed === 0) throw new HttpError(404, "no routine to reset");
+      const note =
+        `removed ${removed} routine version(s); the schedule grid is now empty ` +
+        '— say "generate a routine" to build a fresh one';
+      return ok({ removed, note }, `removed ${removed} routine version(s)`);
     }
     case "generate_routine": {
       // The SAME entry `POST /api/routines/generate` uses (Task 16): one

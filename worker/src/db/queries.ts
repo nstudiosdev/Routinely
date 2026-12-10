@@ -311,6 +311,25 @@ export async function deleteRoutine(env: Env, id: string): Promise<void> {
   await env.DB.prepare("DELETE FROM routines WHERE id = ?").bind(id).run();
 }
 
+/**
+ * Deletes EVERY routine row and returns how many routines were removed (Task
+ * 16.5). `RETURNING id` is what counts: D1's `meta.changes` also reports the
+ * FK-cascaded `schedule_blocks` rows, which is not the number this tool
+ * promises. `schedule_blocks.routine_id … ON DELETE CASCADE` (0001_init.sql)
+ * takes every version's blocks with it, so the schedule grid truly returns to
+ * its empty state instead of resurrecting an older version.
+ *
+ * This is the one deliberate exception to routine append-only-ness: an
+ * explicit user-requested reset means GONE, whereas re-plans/regenerates still
+ * preserve version history. 0 means there was nothing to reset.
+ */
+export async function deleteAllRoutines(env: Env): Promise<number> {
+  const rows = await env.DB.prepare("DELETE FROM routines RETURNING id").all<{
+    id: string;
+  }>();
+  return rows.results.length;
+}
+
 // Schedule blocks -------------------------------------------------------------
 
 /** Row shape accepted when persisting the blocks of a generated routine. */

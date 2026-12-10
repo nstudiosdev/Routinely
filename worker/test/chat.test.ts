@@ -173,6 +173,36 @@ async function seedFixture(): Promise<void> {
   });
 }
 
+/**
+ * Task 16.5 fixture: TWO routine versions — v1 `superseded`, v2 `active` —
+ * each with its own blocks. A reset that deletes only the max-version row
+ * leaves v1 behind (and the grid reappears showing it), so this is the
+ * shape that proves "remove the initial routine" means GONE.
+ */
+async function seedTwoRoutineVersions(): Promise<{
+  v1: { id: string; version: number };
+  v2: { id: string; version: number };
+}> {
+  const task = await insertTask(env, fixtureDraft);
+  const v1 = await insertRoutine(env, {
+    generatedFrom: { source: "chat-test-v1" },
+    status: "superseded",
+  });
+  const v2 = await insertRoutine(env, {
+    generatedFrom: { source: "chat-test-v2" },
+    status: "active",
+  });
+  await insertScheduleBlocks(env, v1.id, [
+    { id: "v1-blk-a", taskId: task.id, day: 1, start: "09:00", end: "10:00", kind: "flexible" },
+    { id: "v1-blk-b", taskId: task.id, day: 2, start: "09:00", end: "10:00", kind: "flexible" },
+  ]);
+  await insertScheduleBlocks(env, v2.id, [
+    { id: "v2-blk-a", taskId: task.id, day: 3, start: "09:00", end: "10:00", kind: "flexible" },
+    { id: "v2-blk-b", taskId: task.id, day: 4, start: "09:00", end: "10:00", kind: "flexible" },
+  ]);
+  return { v1, v2 };
+}
+
 /** Re-reads a block's row straight from D1 (the "row actually moved" probe). */
 async function readBlock(
   id: string,
@@ -612,9 +642,11 @@ describe("POST /api/chat", () => {
 
   // Task 16: reset/generate capabilities -------------------------------------
 
-  it("(p) reset_routine removes the latest routine AND its blocks (FK cascade)", async () => {
-    await seedFixture();
-    expect(await countRows("routines")).toBe(1);
+  it("(p) reset_routine removes EVERY routine version — v1 superseded and v2 active — plus all blocks", async () => {
+    const { v1, v2 } = await seedTwoRoutineVersions();
+    expect(v1.version).toBe(1);
+    expect(v2.version).toBe(2);
+    expect(await countRows("routines")).toBe(2);
     expect(await countRows("schedule_blocks")).toBe(4);
 
     callModelMock
@@ -631,16 +663,29 @@ describe("POST /api/chat", () => {
     expect(changes).toHaveLength(1);
     expect(changes[0].tool).toBe("reset_routine");
 
-    // The routine row is gone and `schedule_blocks.routine_id … ON DELETE
-    // CASCADE` took the four fixture blocks with it (grid → empty state).
-    expect(await countRows("routines")).toBe(0);
+    // BOTH versions are gone — deleting only the max-version row would leave
+    // v1 here and the grid would reappear showing its blocks.
+    const versions = await env.DB.prepare("SELECT id FROM routines").all<{ id: string }>();
+    expect(versions.results).toEqual([]);
+    // The exact query behind `GET /api/routines/latest` now finds nothing.
+    const latest = await env.DB.prepare(
+      "SELECT id, version FROM routines ORDER BY version DESC LIMIT 1",
+    ).first<{ id: string; version: number }>();
+    expect(latest).toBeNull();
+
+    // Every block of every version left via FK cascade.
+    const blocks = await env.DB.prepare("SELECT id FROM schedule_blocks").all<{ id: string }>();
+    expect(blocks.results).toEqual([]);
     expect(await countRows("schedule_blocks")).toBe(0);
 
-    // The fenced result tells the model honestly what happened.
+    // The fenced result tells the model honestly what happened — ALL versions,
+    // and that the grid is now empty (not showing an older version).
     const followUp = messagesOf(1).at(-1)!;
     expect(followUp.role).toBe("user");
     expect(followUp.content).toContain("<tool_result>");
-    expect(followUp.content).toContain("empty state");
+    expect(followUp.content).toContain("removed 2 routine version(s)");
+    expect(followUp.content).toContain("grid is now empty");
+    expect(followUp.content).toContain('generate a routine');
     expect(followUp.content).toContain("</tool_result>");
   });
 
@@ -737,6 +782,8 @@ describe("POST /api/chat", () => {
     const system = messagesOf(0).find((message) => message.role === "system")!;
     expect(system.content).toContain("reset_routine");
     expect(system.content).toContain("generate_routine");
+    // Task 16.5: the description promises ALL versions, not "the latest".
+    expect(system.content).toContain("ALL routine versions");
   });
 
   it("(u) reset_routine keeps the 4-round cap: round-4 execute-then-stop, one deduped change", async () => {
