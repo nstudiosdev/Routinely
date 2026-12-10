@@ -306,9 +306,9 @@
     "semantic_hash": ""
   },
   "worker/src/ai/context.ts": {
-    "mtime": 1796665694.339074,
-    "seen": 1796666359.6035354,
-    "ast_hash": "5c5b8bb9fd037d5ec4956db2d19d9577",
+    "mtime": 1796932272.227297,
+    "seen": 1796932799.6059678,
+    "ast_hash": "e3b1c2d16790fd16f40580f67ffb80e1",
     "semantic_hash": ""
   },
   "worker/src/ai/ops.ts": {
@@ -318,15 +318,15 @@
     "semantic_hash": ""
   },
   "worker/src/routes/chat.ts": {
-    "mtime": 1796927311.5521019,
-    "seen": 1796929069.4589684,
-    "ast_hash": "6f9990bd918f563844125a3e514078ae",
+    "mtime": 1796932290.7290108,
+    "seen": 1796932799.6059678,
+    "ast_hash": "145e17698599e1baf0d109fc0282444d",
     "semantic_hash": ""
   },
   "worker/test/chat.test.ts": {
-    "mtime": 1796929997.4776175,
-    "seen": 1796930966.9353335,
-    "ast_hash": "76e58567842e9f34254311607028a7f8",
+    "mtime": 1796932093.9440863,
+    "seen": 1796932799.6059678,
+    "ast_hash": "7bdacdf829311d3a35f95e4e0e754014",
     "semantic_hash": ""
   },
   "worker/test/ops.test.ts": {
