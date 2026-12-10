@@ -7,7 +7,8 @@
 // `changes` list calls the Task 5 refresh bus. Server calls run 5–75 s, so
 // the user turn is echoed the moment Send is pressed, the response is
 // consumed as SSE (Task 14), and the snapshot carries the live `streaming`
-// text plus `progress` lines so the pane is never silent.
+// text, the latest `activity` frame (Task 17) and `progress` lines so the
+// pane is never silent.
 
 "use client";
 
@@ -21,6 +22,7 @@ import {
   type ChatChange,
   type ChatImage,
   type ChatResult,
+  type ChatStreamEvent,
   type ChatStreamHandlers,
   type ChatTurn,
   type SendChatInput,
@@ -45,6 +47,11 @@ export interface ChatPaneSnapshot {
   sending: boolean;
   /** TRANSIENT live text of the round — replaced by `done.reply` on finish. */
   streaming: string;
+  /**
+   * TRANSIENT activity line for the Working row (Task 17): "Calling the
+   * assistant… (round N)" / "Running move_block…". Cleared by `done`/`error`.
+   */
+  activity: string;
   /** Compact tool progress lines ("✓ moved block to Monday 21:00"). */
   progress: string[];
   /** Inline error text (validation, 429, 5xx) — the pane never blanks. */
@@ -77,6 +84,7 @@ const INITIAL_SNAPSHOT: ChatPaneSnapshot = {
   transcript: [],
   sending: false,
   streaming: "",
+  activity: "",
   progress: [],
   error: null,
   errorStatus: null,
@@ -93,6 +101,25 @@ const INITIAL_SNAPSHOT: ChatPaneSnapshot = {
 function isProtocolText(text: string): boolean {
   const trimmed = text.trimStart();
   return trimmed.startsWith("{") || trimmed.startsWith("[");
+}
+
+/**
+ * Maps a Task 16 activity frame to the Working-row line. `null` means the
+ * event carries no activity (delta/tool/done/error are handled elsewhere and
+ * unknown types are ignored by the parser). `phase` is open-ended so a future
+ * worker phase still produces a readable line instead of a bare pulse.
+ */
+function activityFor(event: ChatStreamEvent): string | null {
+  switch (event.type) {
+    case "progress":
+      return event.phase === "calling_model"
+        ? `Calling the assistant… (round ${event.round})`
+        : `Working… (round ${event.round})`;
+    case "tool_start":
+      return `Running ${event.tool}…`;
+    default:
+      return null;
+  }
 }
 
 function statusOf(error: unknown): number | null {
@@ -162,6 +189,7 @@ export function createChatController(
         transcript: [...snapshot.transcript, userTurn],
         sending: true,
         streaming: "",
+        activity: "",
         progress: [],
         error: null,
         errorStatus: null,
@@ -191,6 +219,12 @@ export function createChatController(
                 progress: [...snapshot.progress, `✓ ${summary}`],
               });
             },
+            onEvent: (event) => {
+              // Task 17: Task 16's progress/tool_start frames keep a long tool
+              // run visible. Observation only — never authoritative content.
+              const activity = activityFor(event);
+              if (activity !== null) emit({ ...snapshot, activity });
+            },
           },
         );
 
@@ -206,6 +240,7 @@ export function createChatController(
           ...snapshot,
           sending: false,
           streaming: "",
+          activity: "",
           progress: [],
           transcript: [...snapshot.transcript, replyTurn],
           changes: result.changes,
@@ -228,6 +263,7 @@ export function createChatController(
             ...snapshot,
             sending: false,
             streaming: "",
+            activity: "",
             progress: [],
             transcript,
             error: error.message,
@@ -243,6 +279,7 @@ export function createChatController(
           ...snapshot,
           sending: false,
           streaming: "",
+          activity: "",
           progress: [],
           error: text,
           errorStatus: status,
@@ -324,6 +361,7 @@ export default function ChatPane(): React.ReactElement {
         transcript={snapshot.transcript}
         sending={snapshot.sending}
         streaming={snapshot.streaming}
+        activity={snapshot.activity}
         progress={snapshot.progress}
       />
       {snapshot.error !== null ? (

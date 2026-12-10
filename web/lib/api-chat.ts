@@ -17,6 +17,11 @@
 // `tool` / `done` / `error` events (worker Task 13). Pre-stream failures keep
 // their HTTP status and the `api.ts` 401 contract; only `done.reply` is
 // authoritative, every `delta` is transient display data.
+//
+// Task 17 surfaces the worker's Task 16 activity frames (`progress` /
+// `tool_start`) through the additive `onEvent` handler. `:` keep-alive
+// comments and unknown event types are dropped by the parser, so adding a new
+// worker event can never break an older client.
 
 import { apiRequest, ApiError } from "./api.ts";
 import { clearToken, getToken } from "./token-store.ts";
@@ -81,6 +86,10 @@ export function validateChatImages(images: ChatImage[]): string | null {
 /** One SSE event from `POST /api/chat` with `stream: true` (worker Task 13). */
 export type ChatStreamEvent =
   | { type: "delta"; text: string }
+  /** Task 16: emitted BEFORE each model call so a long wait is never silent. */
+  | { type: "progress"; phase: string; round: number }
+  /** Task 16: emitted BEFORE a tool executes (the summary arrives later). */
+  | { type: "tool_start"; tool: string }
   | { type: "tool"; tool: string; summary: string }
   | { type: "done"; reply: string; changes: ChatChange[]; stopped: boolean }
   | { type: "error"; message: string };
@@ -89,10 +98,17 @@ export type ChatStreamEvent =
  * Event sink for `streamChat`. Every callback carries TRANSIENT UI data only —
  * `delta` is the model's raw output for the round (tool-protocol JSON on tool
  * rounds), so the resolved `done.reply` is the one authoritative text.
+ *
+ * `onEvent` observes every parsed event (Task 17). It never replaces the
+ * typed callbacks: `delta` / `tool` / `done` / `error` keep their exact
+ * semantics, so an observer that only understands `progress` / `tool_start`
+ * can ignore the rest. `:` keep-alive comments and unknown event types never
+ * reach it (forward-compatible).
  */
 export interface ChatStreamHandlers {
   onDelta?: (text: string) => void;
   onTool?: (change: ChatChange) => void;
+  onEvent?: (event: ChatStreamEvent) => void;
 }
 
 /**
@@ -134,6 +150,18 @@ function toStreamEvent(value: unknown): ChatStreamEvent | null {
     case "delta":
       return typeof record.text === "string"
         ? { type: "delta", text: record.text }
+        : null;
+    case "progress":
+      // `phase` is kept as an open string: the worker only sends
+      // `calling_model` today, and a future phase must not break the parser.
+      return typeof record.phase === "string" &&
+        typeof record.round === "number" &&
+        Number.isFinite(record.round)
+        ? { type: "progress", phase: record.phase, round: record.round }
+        : null;
+    case "tool_start":
+      return typeof record.tool === "string"
+        ? { type: "tool_start", tool: record.tool }
         : null;
     case "tool":
       return typeof record.tool === "string" && typeof record.summary === "string"
@@ -207,9 +235,17 @@ function applyStreamEvent(
   event: ChatStreamEvent,
   handlers: ChatStreamHandlers,
 ): ChatResult | null {
+  // Observation hook first: `onEvent` is additive and must never change the
+  // authoritative semantics below (deltas stay transient, `done.reply` wins).
+  handlers.onEvent?.(event);
   switch (event.type) {
     case "delta":
       handlers.onDelta?.(event.text);
+      return null;
+    case "progress":
+    case "tool_start":
+      // Activity-only frames (Task 17): the `onEvent` observation above is
+      // their only consumer; they never contribute reply content.
       return null;
     case "tool":
       handlers.onTool?.({ tool: event.tool, summary: event.summary });

@@ -10,6 +10,7 @@ import {
   type ChatChange,
   type ChatImage,
   type ChatResult,
+  type ChatStreamEvent,
   type ChatStreamHandlers,
   type SendChatInput,
 } from "../../lib/api-chat.ts";
@@ -154,6 +155,112 @@ describe("chat-pane", () => {
     ]);
   });
 
+  it("progress events update the live activity line and `done` clears it", async () => {
+    const deps = mockDeps();
+    let release!: (result: ChatResult) => void;
+    deps.streamChat = vi.fn(
+      (
+        _input: SendChatInput,
+        handlers: ChatStreamHandlers,
+      ): Promise<ChatResult> => {
+        handlers.onEvent?.({ type: "progress", phase: "calling_model", round: 2 });
+        return new Promise<ChatResult>((resolve) => {
+          release = resolve;
+        });
+      },
+    );
+    const chat = createChatController(deps, MODEL_ID);
+    const pending = chat.send("generate my week");
+    expect(chat.getSnapshot().sending).toBe(true);
+    expect(chat.getSnapshot().activity).toBe("Calling the assistant… (round 2)");
+
+    release(okResult("Here is your week."));
+    await pending;
+    // Task 16's `needs_questions` path ends with a `tool_start` and NO tool
+    // completion frame: `done` must still clear the activity, never leave
+    // "Running generate_routine…" stuck on screen.
+    expect(chat.getSnapshot().activity).toBe("");
+  });
+
+  it("tool_start shows a running line that `done` clears even with no completion frame", async () => {
+    const deps = mockDeps();
+    let release!: (result: ChatResult) => void;
+    deps.streamChat = vi.fn(
+      (
+        _input: SendChatInput,
+        handlers: ChatStreamHandlers,
+      ): Promise<ChatResult> => {
+        handlers.onEvent?.({ type: "tool_start", tool: "generate_routine" });
+        return new Promise<ChatResult>((resolve) => {
+          release = resolve;
+        });
+      },
+    );
+    const chat = createChatController(deps, MODEL_ID);
+    const pending = chat.send("make me a routine");
+    // `needs_questions` emits tool_start but no `tool` completion event.
+    expect(chat.getSnapshot().activity).toBe("Running generate_routine…");
+
+    release(okResult("What time do you wake up?"));
+    await pending;
+    expect(chat.getSnapshot().activity).toBe("");
+  });
+
+  it("activity clears when the round fails", async () => {
+    const deps = mockDeps();
+    deps.streamChat = vi.fn(
+      async (
+        _input: SendChatInput,
+        handlers: ChatStreamHandlers,
+      ): Promise<ChatResult> => {
+        handlers.onEvent?.({ type: "tool_start", tool: "reset_routine" });
+        throw new ApiError("chat_failed", 502);
+      },
+    );
+    const chat = createChatController(deps, MODEL_ID);
+    await chat.send("clear everything");
+    const snapshot = chat.getSnapshot();
+    expect(snapshot.sending).toBe(false);
+    expect(snapshot.activity).toBe("");
+    expect(snapshot.error).toBeTruthy();
+  });
+
+  it("streamChat surfaces progress/tool_start to onEvent and ignores comment and unknown frames", async () => {
+    const realFetch = globalThis.fetch as typeof fetch;
+    try {
+      const frames = [
+        // `: ping` keep-alives carry no `data:` line and must be skipped.
+        ": ping\n\n",
+        'data: {"type":"progress","phase":"calling_model","round":3}\n\n',
+        'data: {"type":"tool_start","tool":"reset_routine"}\n\n',
+        // Forward-compatible: an event type this client does not know yet.
+        'data: {"type":"future_event","payload":{"x":1}}\n\n',
+        'data: {"type":"done","reply":"cleared","changes":[],"stopped":false}\n\n',
+      ];
+      globalThis.fetch = (async () =>
+        new Response(frames.join(""), {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        })) as typeof fetch;
+
+      const seen: ChatStreamEvent[] = [];
+      const result = await streamChat(
+        { message: "reset it" },
+        { onEvent: (event) => seen.push(event) },
+      );
+      expect(seen.map((event) => event.type)).toEqual([
+        "progress",
+        "tool_start",
+        "done",
+      ]);
+      expect(seen[0]).toEqual({ type: "progress", phase: "calling_model", round: 3 });
+      expect(seen[1]).toEqual({ type: "tool_start", tool: "reset_routine" });
+      expect(result).toEqual({ reply: "cleared", changes: [] });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   it("an interrupted stream keeps the partial text and surfaces the cut", async () => {
     const deps = mockDeps();
     deps.streamChat = vi.fn(
@@ -162,6 +269,7 @@ describe("chat-pane", () => {
         handlers: ChatStreamHandlers,
       ): Promise<ChatResult> => {
         handlers.onDelta?.("Partial answer");
+        handlers.onEvent?.({ type: "progress", phase: "calling_model", round: 2 });
         throw new StreamInterruptedError();
       },
     );
@@ -170,6 +278,7 @@ describe("chat-pane", () => {
     const snapshot = chat.getSnapshot();
     expect(snapshot.sending).toBe(false);
     expect(snapshot.streaming).toBe("");
+    expect(snapshot.activity).toBe("");
     expect(snapshot.transcript.map((turn) => turn.content)).toEqual([
       "answer me",
       "Partial answer",

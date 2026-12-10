@@ -1,9 +1,12 @@
 // Chat transcript: full UI history plus the live streaming bubble (server
 // calls run 5–75 s, so the pane shows progress instead of a frozen log).
 //
-// While a round runs, `streaming` carries the transient delta text and
-// `progress` the compact tool lines ("✓ moved block to Monday 21:00"). Both
-// are display-only: the controller clears them when `done.reply` arrives.
+// While a round runs, `streaming` carries the transient delta text, `progress`
+// the compact tool lines ("✓ moved block to Monday 21:00") and `activity` the
+// latest Task 16 frame ("Calling the assistant… (round 2)" / "Running
+// generate_routine…"). All three are display-only: the controller clears them
+// when `done.reply` (or an error) arrives, so a `needs_questions` round whose
+// `tool_start` never gets a completion frame cannot leave a stuck line.
 
 "use client";
 
@@ -13,12 +16,15 @@ export default function MessageList({
   transcript,
   sending,
   streaming = "",
+  activity = "",
   progress = [],
 }: {
   transcript: ChatMessage[];
   sending: boolean;
   /** TRANSIENT streamed text for the in-flight round (already sanitized). */
   streaming?: string;
+  /** TRANSIENT latest activity frame, shown instead of the bare pulse. */
+  activity?: string;
   /** Compact progress lines from tools executed so far. */
   progress?: string[];
 }): React.ReactElement {
@@ -53,6 +59,13 @@ export default function MessageList({
               <span aria-hidden="true" className="chat-caret">
                 ▍
               </span>
+            </span>
+          ) : activity.length > 0 ? (
+            // Task 17: what the worker is doing RIGHT NOW (model round / tool
+            // run). Static text — the reduced-motion-safe pulse is only for
+            // the case where nothing else is known yet.
+            <span className="chat-working" role="status">
+              {activity}
             </span>
           ) : (
             // First-token latency: an animated Working… keeps the pane alive
