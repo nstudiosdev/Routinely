@@ -12,6 +12,7 @@ import { REGISTRY, resolveModel } from "../ai/models";
 import { buildGenerationMessages } from "../ai/prompts";
 import {
   deleteFixedEvent,
+  deleteRoutine,
   deleteTask,
   getTask,
   insertFixedEvent,
@@ -25,7 +26,7 @@ import {
 } from "../db/queries";
 import { DAY_OF_WEEK_LABELS } from "../validate/rules";
 import { HttpError, requireAuth, type Context, type Session } from "../middleware/auth";
-import { acceptVersion, regenerateRoutine } from "./routines";
+import { acceptVersion, performGeneration, regenerateRoutine } from "./routines";
 
 // Chat route (plan Task 8, spec §3.1) -----------------------------------------
 //
@@ -238,7 +239,9 @@ A reply that is not valid JSON in one of those shapes is taken as your final ans
 const TOOL_TABLE = `Tools (args in braces; all fields required unless marked ?):
 - move_block {blockId, day, startMinutes} — day: ${DAY_HELP}; startMinutes counts from midnight on a 15-minute grid.
 - resize_block {blockId, startMinutes?, endMinutes?}
-- regenerate_routine {} — create a new version of the latest routine.
+- reset_routine {} — remove the latest routine and its blocks; the schedule grid goes back to its empty state. Use this whenever the user wants to remove/delete/clear the routine.
+- generate_routine {} — generate a brand-new draft routine from the user's tasks, off-times and profile. Use this for "make me a new routine" (including right after reset_routine). It may come back with questions instead of a routine.
+- regenerate_routine {} — create a new version of the latest routine (keeps the old one).
 - accept_routine {} — make the latest routine the active one.
 - create_task {title, type, hoursPerWeek?} — type: "obligation" | "hobby".
 - update_task {id, ...} — optional: title, description, type, source, estHoursPerWeek, estMinutesPerDay, deadline, acceptanceCriteria, proofType.
@@ -285,8 +288,12 @@ function buildSystemPrompt(messages: ChatMessage[]): string {
 // Tool dispatch ---------------------------------------------------------------
 
 interface ToolOutcome {
-  /** Concise human summary — becomes one entry of `changes`. */
-  summary: string;
+  /**
+   * Concise human summary — becomes one entry of `changes`. `null` means the
+   * tool legitimately changed nothing (e.g. `generate_routine` came back with
+   * questions), so the client gets no refetch trigger.
+   */
+  summary: string | null;
   /** Fenced payload fed back to the model for the next round. */
   result: string;
 }
@@ -301,14 +308,22 @@ function ok(result: Record<string, unknown>, summary: string): ToolOutcome {
 }
 
 /**
- * The latest routine (highest version — `insertRoutine` assigns MAX+1, so
- * version order is creation order). Both no-arg routine tools act on it.
+ * Finds the latest routine (highest version — `insertRoutine` assigns MAX+1,
+ * so version order is creation order); `null` when there is none yet.
+ */
+async function findLatestRoutine(
+  env: Env,
+): Promise<{ id: string; version: number } | null> {
+  return env.DB.prepare("SELECT id, version FROM routines ORDER BY version DESC LIMIT 1")
+    .first<{ id: string; version: number }>();
+}
+
+/**
+ * The latest routine for the no-arg routine tools (highest version —
+ * `insertRoutine` assigns MAX+1, so version order is creation order).
  */
 async function latestRoutine(env: Env): Promise<{ id: string; version: number }> {
-  const row = await env.DB.prepare(
-    "SELECT id, version FROM routines ORDER BY version DESC LIMIT 1",
-  )
-    .first<{ id: string; version: number }>();
+  const row = await findLatestRoutine(env);
   if (row === null) throw new HttpError(404, "routine not found");
   return row;
 }
@@ -362,6 +377,53 @@ async function runTool(
           start: toHHMM(placement.startMinutes),
         },
         `resized block to start ${toHHMM(placement.startMinutes)} on ${dayLabel(placement.day)}`,
+      );
+    }
+    case "reset_routine": {
+      const routine = await findLatestRoutine(env);
+      // 404-ish semantics as a fenced result: "there is nothing to remove"
+      // is information for the model, not a failure of the request.
+      if (routine === null) throw new HttpError(404, "no routine to reset");
+      await deleteRoutine(env, routine.id);
+      return ok(
+        {
+          routineId: routine.id,
+          version: routine.version,
+          removed: true,
+          note: "routine deleted with all of its blocks; the schedule grid will show its empty state",
+        },
+        `removed routine (version ${routine.version})`,
+      );
+    }
+    case "generate_routine": {
+      // The SAME entry `POST /api/routines/generate` uses (Task 16): one
+      // bounded generation plus the existing fixer caps — nothing here loops.
+      const response = await performGeneration(env, session, { answers: [] });
+      const body = (await response.json()) as Record<string, unknown>;
+      if (body.status === "needs_questions") {
+        const questions = Array.isArray(body.questions) ? body.questions : [];
+        // No row was written, hence no `changes` entry; the questions go back
+        // to the model honestly so it can ask the user in its final reply.
+        return {
+          summary: null,
+          result: JSON.stringify({
+            ok: true,
+            status: "needs_questions",
+            questions,
+            note: "no routine was generated yet — ask the user these questions, then call generate_routine again",
+          }),
+        };
+      }
+      const version = typeof body.version === "number" ? body.version : null;
+      return ok(
+        {
+          routineId: body.routineId,
+          version,
+          status: body.status,
+          iterations: body.iterations,
+          residual: body.residual,
+        },
+        `generated a new routine (version ${version})`,
       );
     }
     case "regenerate_routine": {
@@ -572,6 +634,10 @@ interface LoopResult {
 interface LoopEvents {
   onDelta?: (text: string) => void;
   onTool?: (tool: string, summary: string) => void;
+  /** Task 16-B: fired immediately BEFORE every model call (round number). */
+  onProgress?: (round: number) => void;
+  /** Task 16-B: fired immediately BEFORE a tool starts executing. */
+  onToolStart?: (tool: string) => void;
 }
 
 /**
@@ -596,6 +662,7 @@ async function runToolLoop(
   const executed = new Set<string>();
 
   for (let round = 1; round <= MAX_ROUNDS; round++) {
+    events.onProgress?.(round);
     const raw = await invokeModel({ messages, model }, ctx.env, events.onDelta);
     const action = parseReply(raw);
     if (action.kind === "final") {
@@ -609,6 +676,9 @@ async function runToolLoop(
       result = "error: already executed this exact call; return a final answer";
     } else {
       executed.add(callKey);
+      // Immediately before execution — a long-running tool is visible to the
+      // client from here on, not only when its summary arrives.
+      events.onToolStart?.(action.name);
       try {
         const outcome = await runTool(action.name, action.args, ctx);
         summary = outcome.summary;
@@ -641,9 +711,17 @@ async function runToolLoop(
 /** One SSE event = one JSON object on one `data:` line. */
 type SseEvent =
   | { type: "delta"; text: string }
+  /** Task 16-B: emitted BEFORE every model call so the stream never goes quiet. */
+  | { type: "progress"; phase: "calling_model"; round: number }
+  /** Task 16-B: emitted BEFORE a tool executes (no summary yet). */
+  | { type: "tool_start"; tool: string }
   | { type: "tool"; tool: string; summary: string }
   | { type: "done"; reply: string; changes: ChatChange[]; stopped: boolean }
   | { type: "error"; message: string };
+
+/** Keep-alive cadence for a waiting stream (Task 16-B/C). */
+const SSE_KEEP_ALIVE_MS = 10_000;
+const SSE_PING_FRAME = ": ping\n\n";
 
 /**
  * Runs `work` behind a `text/event-stream` response. The response headers are
@@ -651,23 +729,69 @@ type SseEvent =
  * this point can only surface as a terminal `error` event). Pre-stream
  * failures — auth, body validation, unknown model — throw before this runs
  * and keep the route's normal JSON status codes.
+ *
+ * Task 16-C hardening:
+ *  - every `enqueue`/`close` is guarded: a canceled consumer (tab closed,
+ *    proxy dropped the chunked body — the live ERR_INCOMPLETE_CHUNKED_ENCODING)
+ *    must never reject `start` and take the stream down mid-flight;
+ *  - once streaming, ANY unexpected exception becomes one terminal
+ *    `{"type":"error"}` frame followed by a clean close, never a bare throw;
+ *  - a `: ping` comment frame goes out every `keepAliveMs` so idle proxies and
+ *    browsers never drop a long silent chunked response (clients ignore
+ *    comment frames and unknown event types).
+ *
+ * `keepAliveMs` exists for tests; the route always uses the 10 s default.
  */
-function sseResponse(work: (emit: (event: SseEvent) => void) => Promise<void>): Response {
+export function sseResponse(
+  work: (emit: (event: SseEvent) => void) => Promise<void>,
+  keepAliveMs: number = SSE_KEEP_ALIVE_MS,
+): Response {
   const encoder = new TextEncoder();
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const emit = (event: SseEvent): void => {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      let closed = false;
+      const write = (chunk: string): void => {
+        if (closed) return;
+        try {
+          controller.enqueue(encoder.encode(chunk));
+        } catch {
+          // Consumer canceled: remember it, keep the work running (its writes
+          // are dropped) and never let this rejection escape `start`.
+          closed = true;
+        }
       };
+      const emit = (event: SseEvent): void =>
+        write(`data: ${JSON.stringify(event)}\n\n`);
+
+      heartbeat = setInterval(() => write(SSE_PING_FRAME), keepAliveMs);
       try {
         await work(emit);
       } catch (error) {
+        // Terminal frame, never a bare throw: the stream is already 200.
         emit({
           type: "error",
           message: error instanceof HttpError ? error.message : "chat_failed",
         });
       } finally {
-        controller.close();
+        if (heartbeat !== null) {
+          clearInterval(heartbeat);
+          heartbeat = null;
+        }
+        if (!closed) {
+          try {
+            controller.close();
+          } catch {
+            closed = true;
+          }
+        }
+      }
+    },
+    cancel() {
+      // Prompt stop for the keep-alive timer; `write` guards the rest.
+      if (heartbeat !== null) {
+        clearInterval(heartbeat);
+        heartbeat = null;
       }
     },
   });
@@ -690,11 +814,17 @@ function sseResponse(work: (emit: (event: SseEvent) => void) => Promise<void>): 
  *   summary }] }` (422 on an invalid body or an unknown `model`, before any
  *   gateway call; 401 unauthenticated; 429 `rate_limited`; 502 `chat_failed`).
  * - `stream: true` (Task 13-A) switches the SAME loop to a `text/event-stream`
- *   response: `{"type":"delta","text"}` per assistant token, `{"type":"tool",
- *   "tool","summary"}` after each executed tool, and a terminal
- *   `{"type":"done","reply","changes","stopped"}`. Auth / body / unknown-model
+ *   response: `{"type":"delta","text"}` per assistant token,
+ *   `{"type":"progress","phase":"calling_model","round"}` before each model
+ *   call and `{"type":"tool_start","tool"}` before each tool executes (Task
+ *   16-B — a long tool run is visible immediately), `{"type":"tool", "tool",
+ *   "summary"}` after each executed tool, and a terminal
+ *   `{"type":"done","reply","changes","stopped"}`. A `: ping\n\n` comment frame
+ *   every 10 s keeps an idle chunked stream alive. Auth / body / unknown-model
  *   failures happen before the stream opens and keep their JSON status codes;
- *   a failure once streaming is emitted as `{"type":"error","message"}`.
+ *   a failure once streaming is emitted as `{"type":"error","message"}` and
+ *   the stream is then closed — enqueue/close never reject on a canceled
+ *   consumer (Task 16-C).
  * - The client's model id is resolved against the REGISTRY allowlist first;
  *   when `images` are present the call is FORCED onto the registry's
  *   `kind: "vision"` entry and the user turn becomes multimodal content.
@@ -764,6 +894,9 @@ export async function handleChat(request: Request, env: Env): Promise<Response> 
         {
           onDelta: (text) => emit({ type: "delta", text }),
           onTool: (tool, summary) => emit({ type: "tool", tool, summary }),
+          onProgress: (round) =>
+            emit({ type: "progress", phase: "calling_model", round }),
+          onToolStart: (tool) => emit({ type: "tool_start", tool }),
         },
       );
       emit({

@@ -215,8 +215,12 @@ export interface RegenerateOptions {
  * blocks pass through validation and — when they violate — the bounded fixer
  * loop (spec §6, hard cap 3) BEFORE anything is persisted. The response
  * surfaces `violations`, the fixer's `iterations` and its `residual`.
+ *
+ * Exported for the chat `generate_routine` tool (Task 16): "make me a new
+ * routine" must run the SAME entry as `POST /api/routines/generate` — no
+ * second implementation of the generation/persistence rules.
  */
-async function performGeneration(
+export async function performGeneration(
   env: Env,
   session: Session,
   options: GenerationOptions,

@@ -100,16 +100,35 @@ interface SseEvent {
   [key: string]: unknown;
 }
 
-/** Splits an SSE body into its one-JSON-object-per-`data:` line events. */
+/**
+ * Splits an SSE body into its one-JSON-object-per-`data:` line events.
+ * `: ping` keep-alive comment frames (Task 16) are not events — they are
+ * skipped here, exactly as an EventSource client ignores them.
+ */
 function parseSse(text: string): SseEvent[] {
   return text
     .split("\n\n")
     .map((chunk) => chunk.trim())
-    .filter((chunk) => chunk.length > 0)
+    .filter((chunk) => chunk.length > 0 && !chunk.startsWith(":"))
     .map((chunk) => {
       expect(chunk.startsWith("data: ")).toBe(true);
       return JSON.parse(chunk.slice("data: ".length)) as SseEvent;
     });
+}
+
+/** Row count straight from D1 (the "it really happened" probe). */
+async function countRows(table: "routines" | "schedule_blocks"): Promise<number> {
+  const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{
+    n: number;
+  }>();
+  return row?.n ?? 0;
+}
+
+/** Model output: one clean, non-overlapping block for the given task. */
+function blocksJson(taskId: string): string {
+  return JSON.stringify({
+    blocks: [{ taskId, day: 1, start: "09:00", end: "11:00", kind: "flexible" }],
+  });
 }
 
 // Task-7 fixture (ops.test.ts): routine with blocks (Mon 10:00–12:00) and a
@@ -569,8 +588,10 @@ describe("POST /api/chat", () => {
     expect(response.headers.get("content-type")).toContain("text/event-stream");
 
     const events = parseSse(await response.text());
-    expect(events).toHaveLength(1);
-    expect(events[0]).toEqual({ type: "error", message: "chat_failed" });
+    // Task 16-B added the pre-call progress frame; the failure is still one
+    // terminal error frame and nothing else.
+    expect(events.map((event) => event.type)).toEqual(["progress", "error"]);
+    expect(events[1]).toEqual({ type: "error", message: "chat_failed" });
   });
 
   it("(o) stream:true on the round cap still ends with done{stopped:true} and deduped changes", async () => {
@@ -587,5 +608,206 @@ describe("POST /api/chat", () => {
     expect(done.stopped).toBe(true);
     expect(done.changes as Change[]).toHaveLength(1);
     expect(callModelMock).toHaveBeenCalledTimes(4);
+  });
+
+  // Task 16: reset/generate capabilities -------------------------------------
+
+  it("(p) reset_routine removes the latest routine AND its blocks (FK cascade)", async () => {
+    await seedFixture();
+    expect(await countRows("routines")).toBe(1);
+    expect(await countRows("schedule_blocks")).toBe(4);
+
+    callModelMock
+      .mockResolvedValueOnce(JSON.stringify({ tool: "reset_routine", args: {} }))
+      .mockResolvedValueOnce(JSON.stringify({ final: "Removed the routine." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "Remove the initial routine." }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(chat.body.reply).toBe("Removed the routine.");
+    const changes = changesOf(chat.body);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].tool).toBe("reset_routine");
+
+    // The routine row is gone and `schedule_blocks.routine_id … ON DELETE
+    // CASCADE` took the four fixture blocks with it (grid → empty state).
+    expect(await countRows("routines")).toBe(0);
+    expect(await countRows("schedule_blocks")).toBe(0);
+
+    // The fenced result tells the model honestly what happened.
+    const followUp = messagesOf(1).at(-1)!;
+    expect(followUp.role).toBe("user");
+    expect(followUp.content).toContain("<tool_result>");
+    expect(followUp.content).toContain("empty state");
+    expect(followUp.content).toContain("</tool_result>");
+  });
+
+  it("(q) reset_routine with no routine → fenced error, no change, loop continues", async () => {
+    callModelMock
+      .mockResolvedValueOnce(JSON.stringify({ tool: "reset_routine", args: {} }))
+      .mockResolvedValueOnce(JSON.stringify({ final: "There is no routine to remove." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "remove my routine" }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(chat.body.reply).toBe("There is no routine to remove.");
+    expect(changesOf(chat.body)).toEqual([]);
+    expect(callModelMock).toHaveBeenCalledTimes(2);
+
+    const note = messagesOf(1).at(-1)!;
+    expect(note.content).toContain("<tool_result>");
+    expect(note.content).toContain("error: no routine to reset");
+    expect(note.content).toContain("</tool_result>");
+  });
+
+  it("(r) generate_routine runs the REST generate path and reports the draft version", async () => {
+    // A clean draft: like generate.test.ts's fixture, the task carries no
+    // hour estimates, so one 09:00–11:00 block violates nothing (no fixer run).
+    const created = await post("/api/tasks", {
+      body: JSON.stringify({ title: "Learn guitar", type: "obligation" }),
+    });
+    const taskId = (created.body.task as { id: string }).id;
+    callModelMock
+      .mockResolvedValueOnce(JSON.stringify({ tool: "generate_routine", args: {} }))
+      // `performGeneration`'s own sufficiency/generation call (clean draft →
+      // no fixer call, exactly like generate.test.ts case (a)).
+      .mockResolvedValueOnce(blocksJson(taskId))
+      .mockResolvedValueOnce(JSON.stringify({ final: "Made you a new routine." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "Make me a new routine." }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(chat.body.reply).toBe("Made you a new routine.");
+    expect(callModelMock).toHaveBeenCalledTimes(3);
+    const changes = changesOf(chat.body);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].tool).toBe("generate_routine");
+
+    // Exactly the rows `POST /api/routines/generate` would have written.
+    expect(await countRows("routines")).toBe(1);
+    expect(await countRows("schedule_blocks")).toBe(1);
+    const row = await env.DB.prepare("SELECT status, version FROM routines").first<{
+      status: string;
+      version: number;
+    }>();
+    expect(row).toMatchObject({ status: "draft", version: 1 });
+  });
+
+  it("(s) generate_routine on needs_questions returns the questions, writes no row", async () => {
+    await post("/api/tasks", {
+      body: JSON.stringify({ title: "Learn guitar", type: "obligation" }),
+    });
+    callModelMock
+      .mockResolvedValueOnce(JSON.stringify({ tool: "generate_routine", args: {} }))
+      .mockResolvedValueOnce(
+        JSON.stringify({ questions: ["How many hours per week can you study?"] }),
+      )
+      .mockResolvedValueOnce(JSON.stringify({ final: "I need a couple of answers first." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "make me a routine" }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(chat.body.reply).toBe("I need a couple of answers first.");
+    // Nothing was created → nothing to refetch on the client.
+    expect(changesOf(chat.body)).toEqual([]);
+    expect(await countRows("routines")).toBe(0);
+    expect(await countRows("schedule_blocks")).toBe(0);
+
+    // Call 1 is the chat round; call 2 is performGeneration's own model call —
+    // the fenced tool result lands on the chat's round-2 messages (call 3).
+    const note = messagesOf(2).at(-1)!;
+    expect(note.content).toContain("<tool_result>");
+    expect(note.content).toContain("How many hours per week can you study?");
+    expect(note.content).toContain("</tool_result>");
+  });
+
+  it("(t) the system prompt's tool table offers reset_routine and generate_routine", async () => {
+    callModelMock.mockResolvedValue(JSON.stringify({ final: "ok" }));
+
+    await post("/api/chat", { body: JSON.stringify({ message: "hi" }) });
+
+    const system = messagesOf(0).find((message) => message.role === "system")!;
+    expect(system.content).toContain("reset_routine");
+    expect(system.content).toContain("generate_routine");
+  });
+
+  it("(u) reset_routine keeps the 4-round cap: round-4 execute-then-stop, one deduped change", async () => {
+    await seedFixture();
+    callModelMock.mockResolvedValue(JSON.stringify({ tool: "reset_routine", args: {} }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "remove the routine" }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(callModelMock).toHaveBeenCalledTimes(4);
+    expect(chat.body.reply).toBe("Stopped: too many steps this message.");
+    // The first call removed the routine; rounds 2–4 are the duplicate guard.
+    const changes = changesOf(chat.body);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].tool).toBe("reset_routine");
+    expect(await countRows("routines")).toBe(0);
+  });
+
+  // Task 16: live progress events --------------------------------------------
+
+  it("(v) stream:true emits progress before every model call and tool_start before each tool", async () => {
+    const toolReply = JSON.stringify({
+      tool: "create_task",
+      args: { title: "Progress task", type: "hobby" },
+    });
+    callModelMock
+      .mockResolvedValueOnce(toolReply)
+      .mockResolvedValueOnce(JSON.stringify({ final: "Created it." }));
+
+    const response = await postRaw({ message: "add a hobby task", stream: true });
+    const events = parseSse(await response.text());
+
+    // The very first frame tells the client it is not dead before NIM answers.
+    expect(events[0]).toEqual({ type: "progress", phase: "calling_model", round: 1 });
+    const progresses = events.filter((event) => event.type === "progress");
+    expect(progresses.map((event) => event.round)).toEqual([1, 2]);
+    for (const event of progresses) expect(event.phase).toBe("calling_model");
+
+    // tool_start comes BEFORE the tool event (which is emitted post-execution).
+    const toolStartIndex = events.findIndex((event) => event.type === "tool_start");
+    expect(toolStartIndex).toBeGreaterThan(0);
+    expect(events[toolStartIndex]).toEqual({ type: "tool_start", tool: "create_task" });
+    const toolIndex = events.findIndex((event) => event.type === "tool");
+    expect(toolIndex).toBe(toolStartIndex + 1);
+
+    // Ordering: progress(round 1) → tool_start → tool → progress(round 2) → done.
+    const secondProgress = events.findIndex(
+      (event) => event.type === "progress" && event.round === 2,
+    );
+    expect(secondProgress).toBeGreaterThan(toolIndex);
+    expect(events.at(-1)!.type).toBe("done");
+  });
+
+  it("(w) stream:true: a failure AFTER a tool still ends with a terminal error event", async () => {
+    callModelMock
+      .mockResolvedValueOnce(
+        JSON.stringify({ tool: "create_task", args: { title: "Half done", type: "hobby" } }),
+      )
+      .mockRejectedValueOnce(new Error("upstream exploded"));
+
+    const response = await postRaw({ message: "add a task", stream: true });
+
+    expect(response.status).toBe(200);
+    const events = parseSse(await response.text());
+    // The tool really executed and was reported before the failure…
+    expect(events.some((event) => event.type === "tool")).toBe(true);
+    expect(events.some((event) => event.type === "done")).toBe(false);
+    // …and the stream still terminates with exactly one error frame.
+    expect(events.at(-1)).toEqual({ type: "error", message: "chat_failed" });
+    expect(events.filter((event) => event.type === "error")).toHaveLength(1);
   });
 });

@@ -301,6 +301,16 @@ export async function acceptRoutine(env: Env, id: string): Promise<void> {
   ]);
 }
 
+/**
+ * Deletes one routine row; `schedule_blocks.routine_id … ON DELETE CASCADE`
+ * (0001_init.sql) removes that version's blocks with it. Routines are
+ * otherwise append-only (spec §4), so this is the ONE sanctioned removal —
+ * exposed solely through the chat `reset_routine` tool.
+ */
+export async function deleteRoutine(env: Env, id: string): Promise<void> {
+  await env.DB.prepare("DELETE FROM routines WHERE id = ?").bind(id).run();
+}
+
 // Schedule blocks -------------------------------------------------------------
 
 /** Row shape accepted when persisting the blocks of a generated routine. */
