@@ -19,6 +19,12 @@ import { clearToken, getToken, setToken } from "./token-store.ts";
 // `apiRequest` attaches it as a bearer token; a 401 anywhere clears the store
 // and emits `auth:unauthorized`, which drops the controller back to anonymous
 // and the guard lands on `/login` without a redirect loop.
+//
+// Dev-only bypass (Task 21): when `NEXT_PUBLIC_DEV_AUTH === "1"` AND the worker
+// runs with `DEV_AUTH=1`, boot mints a session from `POST /api/dev/session`
+// instead of a Google round-trip. The worker 404s that route without its flag,
+// so the bypass cannot exist with only one half set. NEVER enable either flag
+// in production.
 
 export type AuthStatus = "loading" | "anonymous" | "authenticated";
 
@@ -128,6 +134,17 @@ export function decodeSessionProfile(token: string): AuthProfile | null {
   }
 }
 
+// --- Dev-only auth bypass ------------------------------------------------------
+
+/**
+ * True only when the client was built/started with `NEXT_PUBLIC_DEV_AUTH=1`.
+ * Paired with the worker's `DEV_AUTH=1`: the worker 404s `/api/dev/session`
+ * without its own flag, so this alone can never create a session.
+ */
+export function isDevAuthEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_DEV_AUTH === "1";
+}
+
 // --- Framework-free controller -------------------------------------------------
 
 export interface AuthController {
@@ -145,6 +162,14 @@ export function createAuthState(): AuthController {
   let snapshot: AuthStateSnapshot = { status: "loading", profile: null };
   const listeners = new Set<() => void>();
 
+  // Dev bypass bookkeeping (per controller/page load):
+  // - inFlight swallows the auth:unauthorized event emitted by the mint's own
+  //   401 (worker flag off) so a misconfiguration cannot ping-pong.
+  // - remintUsed spends the single recovery mint after an invalid stored
+  //   token, guaranteeing at most one extra call per page load (no loop).
+  let devMintInFlight = false;
+  let devRemintUsed = false;
+
   function setSnapshot(next: AuthStateSnapshot): void {
     snapshot = next;
     listeners.forEach((listener) => listener());
@@ -161,16 +186,40 @@ export function createAuthState(): AuthController {
     return snapshot;
   }
 
+  async function devSignIn(): Promise<boolean> {
+    if (!isDevAuthEnabled() || devMintInFlight) return false;
+    devMintInFlight = true;
+    try {
+      // No body: the dev route requires none.
+      const data = await apiRequest<{ session_token: string }>("POST", "/dev/session");
+      setToken(data.session_token);
+      setSnapshot({
+        status: "authenticated",
+        profile: decodeSessionProfile(data.session_token),
+      });
+      return true;
+    } catch {
+      clearToken();
+      setSnapshot({ status: "anonymous", profile: null });
+      return false;
+    } finally {
+      devMintInFlight = false;
+    }
+  }
+
   function initFromStorage(): void {
     const token = getToken();
     if (!token) {
       setSnapshot({ status: "anonymous", profile: null });
+      // Dev bypass: no stored session → mint one (flag off = no-op).
+      if (isDevAuthEnabled()) void devSignIn();
       return;
     }
     const profile = decodeSessionProfile(token);
     if (!profile) {
       clearToken();
       setSnapshot({ status: "anonymous", profile: null });
+      if (isDevAuthEnabled()) void devSignIn();
       return;
     }
     setSnapshot({ status: "authenticated", profile });
@@ -179,6 +228,13 @@ export function createAuthState(): AuthController {
   function handleUnauthorized(): void {
     clearToken();
     setSnapshot({ status: "anonymous", profile: null });
+    // Dev bypass: a stored token the worker rejected gets ONE re-mint per page
+    // load. `devMintInFlight` covers the mint's own 401; `devRemintUsed`
+    // guarantees a second 401 stays anonymous (no loop).
+    if (isDevAuthEnabled() && !devRemintUsed && !devMintInFlight) {
+      devRemintUsed = true;
+      void devSignIn();
+    }
   }
 
   function attachUnauthorizedListener(): () => void {
@@ -347,7 +403,7 @@ export function RequireAuth({ children }: { children: React.ReactNode }): React.
       redirector.reset();
       return;
     }
-    if (status === "anonymous" && pathname !== "/login") {
+    if (shouldRedirectToLogin(status, pathname, isDevAuthEnabled())) {
       redirector.redirectIfAnonymous(status);
     }
   }, [status, pathname, redirector, router]);
@@ -355,4 +411,17 @@ export function RequireAuth({ children }: { children: React.ReactNode }): React.
   if (pathname === "/login") return <>{children}</>;
   if (status !== "authenticated") return null;
   return <>{children}</>;
+}
+
+/**
+ * Whether the route guard should send an anonymous visitor to `/login`.
+ * Dev bypass never redirects: the boot effect is already minting a session,
+ * and a redirect would fight it.
+ */
+export function shouldRedirectToLogin(
+  status: AuthStatus,
+  pathname: string,
+  devAuthEnabled: boolean,
+): boolean {
+  return status === "anonymous" && pathname !== "/login" && !devAuthEnabled;
 }

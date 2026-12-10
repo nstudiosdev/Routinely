@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import { HttpError } from "./middleware/auth";
-import { handleAuthSession } from "./routes/auth";
+import { handleAuthSession, handleDevSession } from "./routes/auth";
 import { handleChat } from "./routes/chat";
 import { handleDocuments, DOCUMENTS_PATH } from "./routes/documents";
 import { handleMilestones } from "./routes/milestones";
@@ -66,6 +66,9 @@ export default {
         response = Response.json({ ok: true });
       } else if (request.method === "POST" && url.pathname === "/api/auth/session") {
         response = await handleAuthSession(request, env);
+      } else if (request.method === "POST" && url.pathname === "/api/dev/session") {
+        // Dev-only bypass (Task 21): 404s unless DEV_AUTH === "1".
+        response = await handleDevSession(request, env);
       } else if (DOCUMENTS_PATH.test(url.pathname)) {
         // More specific than the tasks catch-all below (…/:id/documents).
         response = await handleDocuments(request, env);
