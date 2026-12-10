@@ -4,7 +4,16 @@
 // @ts-expect-error TS2307: see above — the import resolves at test time.
 import { describe, it, expect, vi } from "vitest";
 import { ApiError } from "../../lib/api.ts";
-import type { ChatImage, ChatResult } from "../../lib/api-chat.ts";
+import {
+  StreamInterruptedError,
+  streamChat,
+  type ChatChange,
+  type ChatImage,
+  type ChatResult,
+  type ChatStreamHandlers,
+  type SendChatInput,
+} from "../../lib/api-chat.ts";
+import { clearToken, getToken, setToken } from "../../lib/token-store.ts";
 import { createChatController, shouldSeedModel } from "./ChatPane.tsx";
 import { shouldLoadModels } from "./ModelSelector.tsx";
 
@@ -15,10 +24,11 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/routine",
 }));
 
-// Headless chat tests: the pane's send contract (model + capped history,
-// client-side image limits before network, changes → refresh, 429 inline) is
-// exercised through the exported framework-free controller — same precedent
-// as Task 5's headless grid tests (no DOM renderer installed).
+// Headless chat tests: the pane's send contract (optimistic echo, streaming
+// consumption, model + capped history, client-side image limits before
+// network, changes → refresh, 429 inline) is exercised through the exported
+// framework-free controller — same precedent as Task 5's headless grid tests
+// (no DOM renderer installed).
 
 const MODEL_ID = "nvidia/nemotron-3.5-bolt-e4b";
 
@@ -28,8 +38,11 @@ function okResult(reply = "done"): ChatResult {
 
 function mockDeps() {
   return {
-    sendChat: vi.fn(
-      async (): Promise<ChatResult> => okResult(),
+    streamChat: vi.fn(
+      async (
+        _input: SendChatInput,
+        _handlers: ChatStreamHandlers,
+      ): Promise<ChatResult> => okResult(),
     ),
     refresh: vi.fn(() => {}),
   };
@@ -40,20 +53,43 @@ function tinyImage(mimeType = "image/png"): ChatImage {
 }
 
 describe("chat-pane", () => {
+  it("echoes the user turn optimistically and reports typing before the call resolves", async () => {
+    const deps = mockDeps();
+    let release!: (result: ChatResult) => void;
+    deps.streamChat = vi.fn(
+      (
+        _input: SendChatInput,
+        _handlers: ChatStreamHandlers,
+      ): Promise<ChatResult> =>
+        new Promise<ChatResult>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const chat = createChatController(deps, MODEL_ID);
+    const pending = chat.send("slow message");
+
+    // Synchronously (before the promise settles) the turn is already visible.
+    expect(chat.getSnapshot().sending).toBe(true);
+    expect(chat.getSnapshot().transcript.map((turn) => turn.content)).toEqual([
+      "slow message",
+    ]);
+
+    release(okResult("finally"));
+    await pending;
+    expect(chat.getSnapshot().sending).toBe(false);
+    expect(chat.getSnapshot().transcript.at(-1)?.content).toBe("finally");
+  });
+
   it("payload includes the selected model and history capped at 10 (11-entry transcript sends 10)", async () => {
     const deps = mockDeps();
     const chat = createChatController(deps, MODEL_ID);
     for (let index = 0; index < 11; index++) {
       await chat.send(`message ${index}`);
     }
-    expect(deps.sendChat).toHaveBeenCalledTimes(11);
+    expect(deps.streamChat).toHaveBeenCalledTimes(11);
 
     await chat.send("message 11");
-    const last = deps.sendChat.mock.calls[deps.sendChat.mock.calls.length - 1][0] as {
-      message: string;
-      history: Array<{ role: string; content: string }>;
-      model?: string;
-    };
+    const last = deps.streamChat.mock.calls[deps.streamChat.mock.calls.length - 1][0];
     expect(last.model).toBe(MODEL_ID);
     expect(last.message).toBe("message 11");
     // Full UI transcript is kept (12 user turns + 12 replies) …
@@ -62,28 +98,180 @@ describe("chat-pane", () => {
     expect(last.history).toHaveLength(10);
   });
 
-  it("shows typing state while the server call is in flight", async () => {
+  it("streamed deltas fill the live bubble and `done.reply` replaces them", async () => {
     const deps = mockDeps();
     let release!: (result: ChatResult) => void;
-    deps.sendChat = vi.fn(
-      () => new Promise<ChatResult>((resolve) => { release = resolve; }),
+    deps.streamChat = vi.fn(
+      (
+        _input: SendChatInput,
+        handlers: ChatStreamHandlers,
+      ): Promise<ChatResult> => {
+        handlers.onDelta?.("Hel");
+        handlers.onDelta?.("lo");
+        return new Promise<ChatResult>((resolve) => {
+          release = resolve;
+        });
+      },
     );
     const chat = createChatController(deps, MODEL_ID);
-    const pending = chat.send("slow message");
-    expect(chat.getSnapshot().sending).toBe(true);
-    release(okResult("finally"));
+    const pending = chat.send("say hi");
+    expect(chat.getSnapshot().streaming).toBe("Hello");
+
+    // Deltas are TRANSIENT: the terminal `done.reply` is authoritative.
+    release({ reply: "Hello — the authoritative reply.", changes: [] });
     await pending;
-    expect(chat.getSnapshot().sending).toBe(false);
-    expect(chat.getSnapshot().transcript.at(-1)?.content).toBe("finally");
+    const snapshot = chat.getSnapshot();
+    expect(snapshot.streaming).toBe("");
+    expect(snapshot.transcript.at(-1)?.content).toBe("Hello — the authoritative reply.");
   });
 
-  it("an oversize image is rejected inline and sendChat is NOT called", async () => {
+  it("tool events append compact progress lines while the round runs", async () => {
+    const deps = mockDeps();
+    let release!: (result: ChatResult) => void;
+    deps.streamChat = vi.fn(
+      (
+        _input: SendChatInput,
+        handlers: ChatStreamHandlers,
+      ): Promise<ChatResult> => {
+        handlers.onTool?.({ tool: "move_block", summary: "moved block to Monday 21:00" });
+        return new Promise<ChatResult>((resolve) => {
+          release = resolve;
+        });
+      },
+    );
+    const chat = createChatController(deps, MODEL_ID);
+    const pending = chat.send("move my block");
+    expect(chat.getSnapshot().progress).toEqual(["✓ moved block to Monday 21:00"]);
+
+    release({
+      reply: "Moved it.",
+      changes: [{ tool: "move_block", summary: "moved block to Monday 21:00" }],
+    });
+    await pending;
+    expect(chat.getSnapshot().progress).toEqual([]);
+    expect(chat.getSnapshot().changes).toEqual([
+      { tool: "move_block", summary: "moved block to Monday 21:00" },
+    ]);
+  });
+
+  it("an interrupted stream keeps the partial text and surfaces the cut", async () => {
+    const deps = mockDeps();
+    deps.streamChat = vi.fn(
+      async (
+        _input: SendChatInput,
+        handlers: ChatStreamHandlers,
+      ): Promise<ChatResult> => {
+        handlers.onDelta?.("Partial answer");
+        throw new StreamInterruptedError();
+      },
+    );
+    const chat = createChatController(deps, MODEL_ID);
+    await chat.send("answer me");
+    const snapshot = chat.getSnapshot();
+    expect(snapshot.sending).toBe(false);
+    expect(snapshot.streaming).toBe("");
+    expect(snapshot.transcript.map((turn) => turn.content)).toEqual([
+      "answer me",
+      "Partial answer",
+    ]);
+    expect(snapshot.error).toMatch(/interrupted/i);
+  });
+
+  it("a terminal error discards the streamed text but keeps the user turn", async () => {
+    const deps = mockDeps();
+    deps.streamChat = vi.fn(
+      async (
+        _input: SendChatInput,
+        handlers: ChatStreamHandlers,
+      ): Promise<ChatResult> => {
+        handlers.onDelta?.("noise that must not survive");
+        throw new ApiError("rate_limited", 429);
+      },
+    );
+    const chat = createChatController(deps, MODEL_ID);
+    await chat.send("busy message");
+    const snapshot = chat.getSnapshot();
+    expect(snapshot.error).toBeTruthy();
+    expect(snapshot.errorStatus).toBe(429);
+    expect(snapshot.streaming).toBe("");
+    expect(snapshot.transcript.map((turn) => turn.content)).toEqual(["busy message"]);
+    expect(snapshot.sending).toBe(false);
+  });
+
+  it("streamChat parses SSE frames split across chunk boundaries and mirrors the 401 auth contract", async () => {
+    const realFetch = globalThis.fetch as typeof fetch;
+    try {
+      setToken("task-14-token");
+      const frames = [
+        // Frame split mid-JSON: must not be parsed until `\n\n` arrives.
+        'data: {"type":"delta","text":"Hi',
+        ' there"}\n',
+        '\ndata: {"type":"tool","tool":"move_block","summary":"moved block to Monday 21:00"}\n\n',
+        'data: {"type":"done","reply":"Hi there","changes":[],"stopped":false}\n\n',
+      ];
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const frame of frames) controller.enqueue(encoder.encode(frame));
+          controller.close();
+        },
+      });
+      let seen: Headers | null = null;
+      globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+        seen = new Headers(init?.headers);
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      }) as typeof fetch;
+
+      const deltas: string[] = [];
+      const tools: ChatChange[] = [];
+      const result = await streamChat(
+        { message: "move it" },
+        {
+          onDelta: (text) => deltas.push(text),
+          onTool: (change) => tools.push(change),
+        },
+      );
+      expect(seen !== null && (seen as Headers).get("Authorization")).toBe(
+        "Bearer task-14-token",
+      );
+      expect(deltas.join("")).toBe("Hi there");
+      expect(tools).toEqual([
+        { tool: "move_block", summary: "moved block to Monday 21:00" },
+      ]);
+      expect(result).toEqual({ reply: "Hi there", changes: [] });
+
+      // 401: same contract as `api.ts` — clear the token, emit `auth:unauthorized`.
+      const events: string[] = [];
+      (globalThis as unknown as { window: unknown }).window = {
+        dispatchEvent(event: { type: string }): boolean {
+          events.push(event.type);
+          return true;
+        },
+      };
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ error: "unauthorized" }), {
+          status: 401,
+        })) as typeof fetch;
+      await expect(streamChat({ message: "x" })).rejects.toMatchObject({ status: 401 });
+      expect(getToken()).toBeNull();
+      expect(events).toEqual(["auth:unauthorized"]);
+    } finally {
+      globalThis.fetch = realFetch;
+      delete (globalThis as unknown as { window?: unknown }).window;
+      clearToken();
+    }
+  });
+
+  it("an oversize image is rejected inline and streamChat is NOT called", async () => {
     const deps = mockDeps();
     const chat = createChatController(deps, MODEL_ID);
     await chat.send("with a big photo", [
       { mimeType: "image/png", data: "x".repeat(1_000_001) },
     ]);
-    expect(deps.sendChat).not.toHaveBeenCalled();
+    expect(deps.streamChat).not.toHaveBeenCalled();
     expect(chat.getSnapshot().error).toBeTruthy();
     expect(chat.getSnapshot().transcript).toHaveLength(0);
     expect(chat.getSnapshot().sending).toBe(false);
@@ -93,17 +281,19 @@ describe("chat-pane", () => {
     const deps = mockDeps();
     const chat = createChatController(deps, MODEL_ID);
     await chat.send("four photos", [tinyImage(), tinyImage(), tinyImage(), tinyImage()]);
-    expect(deps.sendChat).not.toHaveBeenCalled();
+    expect(deps.streamChat).not.toHaveBeenCalled();
     expect(chat.getSnapshot().error).toBeTruthy();
     expect(chat.getSnapshot().transcript).toHaveLength(0);
   });
 
   it("a non-empty `changes` list triggers the routine refresh", async () => {
     const deps = mockDeps();
-    deps.sendChat = vi.fn(async (): Promise<ChatResult> => ({
-      reply: "moved it",
-      changes: [{ tool: "move_block", summary: "moved block to Monday 10:00" }],
-    }));
+    deps.streamChat = vi.fn(
+      async (): Promise<ChatResult> => ({
+        reply: "moved it",
+        changes: [{ tool: "move_block", summary: "moved block to Monday 10:00" }],
+      }),
+    );
     const chat = createChatController(deps, MODEL_ID);
     await chat.send("move standup earlier");
     expect(deps.refresh).toHaveBeenCalledTimes(1);
@@ -124,25 +314,5 @@ describe("chat-pane", () => {
     expect(shouldLoadModels("anonymous")).toBe(false);
     expect(shouldSeedModel("authenticated")).toBe(true);
     expect(shouldLoadModels("authenticated")).toBe(true);
-  });
-
-  it("429 renders an inline error and the composer stays enabled after", async () => {
-    const deps = mockDeps();
-    deps.sendChat = vi.fn(async (): Promise<ChatResult> => {
-      throw new ApiError("rate_limited", 429);
-    });
-    const chat = createChatController(deps, MODEL_ID);
-    await chat.send("busy message");
-    const snapshot = chat.getSnapshot();
-    expect(snapshot.error).toBeTruthy();
-    expect(snapshot.errorStatus).toBe(429);
-    // Composer usable again: not stuck sending, transcript untouched.
-    expect(snapshot.sending).toBe(false);
-    expect(snapshot.transcript).toHaveLength(0);
-
-    deps.sendChat = vi.fn(async (): Promise<ChatResult> => okResult("recovered"));
-    const retrying = createChatController(deps, MODEL_ID);
-    await retrying.send("after the limit");
-    expect(retrying.getSnapshot().transcript.at(-1)?.content).toBe("recovered");
   });
 });

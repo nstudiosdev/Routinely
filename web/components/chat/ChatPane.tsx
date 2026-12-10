@@ -5,8 +5,9 @@
 // is kept, but only the last 10 entries travel over the wire; images are
 // gated client-side BEFORE any network call (Review Focus #6); a non-empty
 // `changes` list calls the Task 5 refresh bus. Server calls run 5–75 s, so
-// the snapshot carries typing (`sending`) state; 429 surfaces inline and the
-// composer stays enabled after.
+// the user turn is echoed the moment Send is pressed, the response is
+// consumed as SSE (Task 14), and the snapshot carries the live `streaming`
+// text plus `progress` lines so the pane is never silent.
 
 "use client";
 
@@ -14,11 +15,13 @@ import { useEffect, useState } from "react";
 import { ApiError } from "../../lib/api.ts";
 import {
   MAX_CHAT_HISTORY,
-  sendChat as defaultSendChat,
+  StreamInterruptedError,
+  streamChat as defaultStreamChat,
   validateChatImages,
   type ChatChange,
   type ChatImage,
   type ChatResult,
+  type ChatStreamHandlers,
   type ChatTurn,
   type SendChatInput,
 } from "../../lib/api-chat.ts";
@@ -40,6 +43,10 @@ export interface ChatPaneSnapshot {
   transcript: ChatMessage[];
   /** Typing state: a server call is in flight. */
   sending: boolean;
+  /** TRANSIENT live text of the round — replaced by `done.reply` on finish. */
+  streaming: string;
+  /** Compact tool progress lines ("✓ moved block to Monday 21:00"). */
+  progress: string[];
   /** Inline error text (validation, 429, 5xx) — the pane never blanks. */
   error: string | null;
   errorStatus: number | null;
@@ -49,7 +56,11 @@ export interface ChatPaneSnapshot {
 }
 
 export interface ChatPaneDeps {
-  sendChat: (input: SendChatInput) => Promise<ChatResult>;
+  /** SSE chat call — resolves with the authoritative terminal `done` payload. */
+  streamChat: (
+    input: SendChatInput,
+    handlers: ChatStreamHandlers,
+  ) => Promise<ChatResult>;
   /** Task 5's refresh bus — called when `changes` is non-empty. */
   refresh: () => void;
   notify?: (snapshot: ChatPaneSnapshot) => void;
@@ -65,11 +76,24 @@ export interface ChatPaneController {
 const INITIAL_SNAPSHOT: ChatPaneSnapshot = {
   transcript: [],
   sending: false,
+  streaming: "",
+  progress: [],
   error: null,
   errorStatus: null,
   changes: [],
   model: null,
 };
+
+/**
+ * Deltas are the model's RAW output for every round — tool-protocol JSON
+ * (`{"tool":…}` / `{"final":…}`) while it is still working. Protocol-shaped
+ * text is kept out of the transient bubble (it is not a reply); the
+ * authoritative `done.reply` always replaces whatever was shown.
+ */
+function isProtocolText(text: string): boolean {
+  const trimmed = text.trimStart();
+  return trimmed.startsWith("{") || trimmed.startsWith("[");
+}
 
 function statusOf(error: unknown): number | null {
   return error instanceof ApiError ? error.status : null;
@@ -115,27 +139,63 @@ export function createChatController(
     send: async (message: string, images: ChatImage[] = []): Promise<void> => {
       if (snapshot.sending) return;
 
-      // Client-side gates BEFORE any network call (Review Focus #6).
+      // Client-side gates BEFORE any network call (Review Focus #6). The
+      // rejected message is not echoed: `Composer` keeps it in the input.
       const imageError = validateChatImages(images);
       if (imageError !== null) {
         emit({ ...snapshot, error: imageError, errorStatus: null });
         return;
       }
 
-      // The wire body carries at most the last 10 transcript entries.
+      // The wire body carries at most the last 10 transcript entries — the
+      // optimistic user turn is appended AFTER this, so it never doubles up.
       const history: ChatTurn[] = snapshot.transcript
         .slice(-MAX_CHAT_HISTORY)
         .map(({ role, content }) => ({ role, content }));
-      emit({ ...snapshot, sending: true, error: null, errorStatus: null });
+
+      // Optimistic echo (Task 14): the turn lands before the network call, so
+      // a 30–60 s tool loop can never leave the log blank.
+      const userTurn: ChatMessage = { id: nextId, role: "user", content: message };
+      nextId += 1;
+      emit({
+        ...snapshot,
+        transcript: [...snapshot.transcript, userTurn],
+        sending: true,
+        streaming: "",
+        progress: [],
+        error: null,
+        errorStatus: null,
+      });
+
+      // Raw round output; only `done.reply` is authoritative.
+      let streamed = "";
       try {
-        const result = await deps.sendChat({
-          message,
-          history,
-          ...(snapshot.model === null ? {} : { model: snapshot.model }),
-          ...(images.length === 0 ? {} : { images }),
-        });
-        const userTurn: ChatMessage = { id: nextId, role: "user", content: message };
-        nextId += 1;
+        const result = await deps.streamChat(
+          {
+            message,
+            history,
+            ...(snapshot.model === null ? {} : { model: snapshot.model }),
+            ...(images.length === 0 ? {} : { images }),
+          },
+          {
+            onDelta: (text) => {
+              streamed += text;
+              emit({
+                ...snapshot,
+                streaming: isProtocolText(streamed) ? "" : streamed,
+              });
+            },
+            onTool: ({ summary }) => {
+              emit({
+                ...snapshot,
+                progress: [...snapshot.progress, `✓ ${summary}`],
+              });
+            },
+          },
+        );
+
+        // `done.reply` / `done.changes` are authoritative: the transient text
+        // and progress lines are dropped, never merged into the final turn.
         const replyTurn: ChatMessage = {
           id: nextId,
           role: "assistant",
@@ -145,15 +205,48 @@ export function createChatController(
         emit({
           ...snapshot,
           sending: false,
-          transcript: [...snapshot.transcript, userTurn, replyTurn],
+          streaming: "",
+          progress: [],
+          transcript: [...snapshot.transcript, replyTurn],
           changes: result.changes,
           error: null,
           errorStatus: null,
         });
         if (result.changes.length > 0) deps.refresh();
       } catch (error) {
+        if (error instanceof StreamInterruptedError) {
+          // Network cut: keep the partial text so nothing shown disappears.
+          const partial = isProtocolText(streamed) ? "" : streamed;
+          const transcript =
+            partial.length === 0
+              ? snapshot.transcript
+              : [
+                  ...snapshot.transcript,
+                  { id: nextId++, role: "assistant" as const, content: partial },
+                ];
+          emit({
+            ...snapshot,
+            sending: false,
+            streaming: "",
+            progress: [],
+            transcript,
+            error: error.message,
+            errorStatus: null,
+          });
+          return;
+        }
+
+        // Terminal failure: deltas were transient display data — discard them
+        // and keep the user's turn so the message is never lost.
         const { text, status } = errorFor(error);
-        emit({ ...snapshot, sending: false, error: text, errorStatus: status });
+        emit({
+          ...snapshot,
+          sending: false,
+          streaming: "",
+          progress: [],
+          error: text,
+          errorStatus: status,
+        });
       }
     },
   };
@@ -174,7 +267,7 @@ export default function ChatPane(): React.ReactElement {
   const [images, setImages] = useState<ChatImage[]>([]);
   const [controller] = useState<ChatPaneController>(() =>
     createChatController({
-      sendChat: defaultSendChat,
+      streamChat: defaultStreamChat,
       refresh,
       notify: (next) => setSnapshot(next),
     }),
@@ -227,7 +320,12 @@ export default function ChatPane(): React.ReactElement {
         changes={snapshot.changes}
         onDismiss={() => controller.dismissNotices()}
       />
-      <MessageList transcript={snapshot.transcript} sending={snapshot.sending} />
+      <MessageList
+        transcript={snapshot.transcript}
+        sending={snapshot.sending}
+        streaming={snapshot.streaming}
+        progress={snapshot.progress}
+      />
       {snapshot.error !== null ? (
         <div role="alert" className="add-err" style={{ margin: "0 14px 8px" }}>
           {snapshot.error}{" "}
