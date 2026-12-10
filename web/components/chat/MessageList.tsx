@@ -23,60 +23,43 @@ export default function MessageList({
   progress?: string[];
 }): React.ReactElement {
   return (
-    <div className="log" role="log" aria-label="Assistant conversation">
+    // The container is NOT the announcing live region: streamed tokens arrive
+    // many times per second, so politeness belongs to the committed rows
+    // below (one announcement per finished turn) and the in-flight bubble
+    // opts out entirely.
+    <div className="log" role="log" aria-label="Assistant conversation" aria-live="off">
       {transcript.length === 0 && !sending ? (
         <p className="chat-hint">Ask the assistant to move blocks, tick milestones, or reshape the week.</p>
       ) : null}
       {transcript.map((turn) => (
-        <div key={turn.id} className={`chat-msg chat-msg-${turn.role}`}>
+        <div key={turn.id} className={`chat-msg ${turn.role}`} aria-live="polite">
           {turn.content}
         </div>
       ))}
       {sending ? (
-        <div
-          className="chat-msg chat-msg-assistant chat-typing"
-          aria-live="polite"
-          aria-label="Assistant is working"
-        >
+        <div className="chat-msg assistant chat-typing" aria-live="off">
           {progress.length > 0 ? (
-            <ul
-              className="chat-progress"
-              style={{
-                listStyle: "none",
-                margin: 0,
-                padding: 0,
-                display: "flex",
-                flexDirection: "column",
-                gap: 4,
-              }}
-            >
-              {progress.map((line) => (
-                <li key={line} style={{ fontSize: 12, opacity: 0.75 }}>
-                  {line}
-                </li>
+            // Progress lines can repeat verbatim within one round, so the key
+            // is the position plus the text — never the text alone.
+            <ul className="chat-progress" aria-live="polite">
+              {progress.map((line, index) => (
+                <li key={`${index}-${line}`}>{line}</li>
               ))}
             </ul>
           ) : null}
           {streaming.length > 0 ? (
             <span className="chat-stream">
               {streaming}
-              <span aria-hidden="true" className="chat-caret" style={{ opacity: 0.6 }}>
+              <span aria-hidden="true" className="chat-caret">
                 ▍
               </span>
             </span>
           ) : (
             // First-token latency: an animated Working… keeps the pane alive
             // (viewFade is the shell's existing global keyframe).
-            <span
-              className="chat-working"
-              role="status"
-              style={{ display: "inline-flex", alignItems: "baseline", gap: 2, fontSize: 13 }}
-            >
+            <span className="chat-working" role="status">
               Working
-              <span
-                aria-hidden="true"
-                style={{ animation: "viewFade 1.1s ease-in-out infinite alternate" }}
-              >
+              <span aria-hidden="true" className="chat-dots">
                 …
               </span>
             </span>

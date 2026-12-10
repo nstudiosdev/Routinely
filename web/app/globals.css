@@ -212,6 +212,19 @@ html.light .theme-btn .i-moon{opacity:1;transform:rotate(0) scale(1)}
 .chat header b{font-size:14px}
 .chat .log{flex:1;overflow:auto;padding:16px 14px;display:flex;flex-direction:column;gap:12px;scrollbar-width:none;-ms-overflow-style:none}
 .chat .log::-webkit-scrollbar{width:0;height:0;display:none}
+/* Transcript bubbles — the mockup's `.msg` language (lines 223-226 there):
+   13px type in a 12px-radius pill, 88% max width, square inner-bottom corner
+   so the thread reads as a conversation. Tokens only, no literal colors. */
+.chat-msg{max-width:88%;font-size:13px;line-height:1.45;padding:10px 12px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-msg.user{align-self:flex-end;background:var(--primary);color:var(--on-primary);border-bottom-right-radius:4px}
+.chat-msg.assistant{align-self:flex-start;background:var(--muted);color:var(--fg);border-bottom-left-radius:4px}
+/* In-flight round: same assistant bubble, quieter body type + tool lines */
+.chat-msg.chat-typing{color:var(--muted-fg);font-size:12.5px}
+.chat-progress{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-direction:column;gap:4px;font-size:11.5px;font-weight:600;letter-spacing:.01em;color:var(--primary)}
+.chat-working{display:inline-flex;align-items:baseline;gap:2px;font-size:12.5px}
+.chat-dots{display:inline-block;animation:viewFade 1.1s ease-in-out infinite alternate}
+.chat-caret{opacity:.6}
+@media (prefers-reduced-motion:reduce){.chat-dots{animation:none}}
 .msg{max-width:88%;font-size:13px;padding:10px 12px;border-radius:12px;line-height:1.45}
 .msg.user{align-self:flex-end;background:var(--primary);color:var(--on-primary);border-bottom-right-radius:4px}
 .msg.ai{align-self:flex-start;background:var(--muted);color:var(--fg);border-bottom-left-radius:4px}

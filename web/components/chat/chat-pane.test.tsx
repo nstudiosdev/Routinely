@@ -265,6 +265,53 @@ describe("chat-pane", () => {
     }
   });
 
+  it("streamChat opts into the SSE transport: the wire body carries `stream: true`", async () => {
+    const realFetch = globalThis.fetch as typeof fetch;
+    try {
+      let sent: Record<string, unknown> | null = null;
+      globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+        sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(
+          'data: {"type":"done","reply":"ok","changes":[],"stopped":false}\n\n',
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }) as typeof fetch;
+
+      await streamChat({ message: "stream please" });
+      // Without this flag the worker answers plain JSON and `streamChat`
+      // would see no `data:` frames at all.
+      expect((sent as unknown as Record<string, unknown>).stream).toBe(true);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("an in-stream error event maps rate_limited to 429 and any other message to 502", async () => {
+    const realFetch = globalThis.fetch as typeof fetch;
+    const streamRejecting = (message: string) => async () =>
+      new Response(`data: {"type":"error","message":"${message}"}\n\n`, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    try {
+      // Headers are already committed on an SSE body, so the event message is
+      // the only failure signal — the 429 contract must survive it intact.
+      globalThis.fetch = streamRejecting("rate_limited") as unknown as typeof fetch;
+      await expect(streamChat({ message: "busy" })).rejects.toMatchObject({
+        status: 429,
+        message: "rate_limited",
+      });
+
+      globalThis.fetch = streamRejecting("chat_failed") as unknown as typeof fetch;
+      await expect(streamChat({ message: "boom" })).rejects.toMatchObject({
+        status: 502,
+        message: "chat_failed",
+      });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   it("an oversize image is rejected inline and streamChat is NOT called", async () => {
     const deps = mockDeps();
     const chat = createChatController(deps, MODEL_ID);
