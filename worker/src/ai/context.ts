@@ -10,7 +10,10 @@ import {
 } from "../db/queries";
 import type { Session } from "../middleware/auth";
 import { daysOfRecurRule } from "../validate/rules";
-import type { GenerationContext as PromptGenerationContext } from "./prompts";
+import type {
+  GenerationContext as PromptGenerationContext,
+  PromptFixedEvent,
+} from "./prompts";
 import type { FixedEvent, UserSettings } from "../validate/rules";
 
 // Generation context (plan Task 8, extracted from `performGeneration`) --------
@@ -59,7 +62,16 @@ function availableHoursOf(
  * `answers` starts empty: it is user-supplied per request, so the caller
  * overrides it (`{ ...built, answers: options.answers }`).
  */
-export interface GenerationContext extends PromptGenerationContext {
+export interface GenerationContext
+  extends Omit<PromptGenerationContext, "fixedEvents"> {
+  /**
+   * The prompt-bound snapshot of `fixed_events` — the prompt shape PLUS the
+   * row id (Task 20). The chat model can only change an existing off-time via
+   * `update_offtime`/`delete_offtime`, both of which need its id; without one
+   * in the fenced context every "change my classes" became a duplicate create.
+   * Ids inside the `<context>` fence are data like every other field.
+   */
+  fixedEvents: (PromptFixedEvent & { id: string })[];
   /** Raw `fixed_events` rows as loaded. */
   fixedEventRows: FixedEventRecord[];
   /** The same rows with weekday numbers (0 = Sunday … 6 = Saturday). */
@@ -97,6 +109,7 @@ export async function buildGenerationContext(
     fixedEventRows: fixedRows,
     weekdayFixedEvents,
     fixedEvents: fixedRows.map((row) => ({
+      id: row.id,
       title: row.title,
       recurRule: row.recurRule,
       start: row.startTime,

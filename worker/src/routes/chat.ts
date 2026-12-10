@@ -17,6 +17,7 @@ import {
   getTask,
   insertFixedEvent,
   insertTask,
+  listFixedEvents,
   patchTask,
   setMilestoneDone,
   setProfileSettings,
@@ -250,7 +251,11 @@ const TOOL_TABLE = `Tools (args in braces; all fields required unless marked ?):
 - update_offtime {id, ...} — optional: title, recurRule, startTime, durationMinutes, bufferBeforeMinutes, bufferAfterMinutes.
 - delete_offtime {id}
 - tick_milestone {id, done} — done: true or false.
-- update_available_hours {start, end} — "HH:MM" edges of the available-hours window.`;
+- update_available_hours {start, end} — "HH:MM" edges of the available-hours window.
+
+Off-time edits — follow this exactly:
+- Off-times in the context carry \`id\` values. To CHANGE an existing off-time (different days, times, duration, title), call \`update_offtime\` with its id — never create a second frame for the same commitment. Use \`create_offtime\` only for a genuinely new commitment. Use \`delete_offtime\` to remove one.
+- Day codes for recurRule: SU=Sunday, MO=Monday, TU=Tuesday, WE=Wednesday, TH=Thursday, FR=Friday, SA=Saturday — e.g. "Sunday to Tuesday" → BYDAY=SU,MO,TU.`;
 
 /**
  * Today's date line (Task 13-C): "What is on my schedule today?" failed on
@@ -499,6 +504,23 @@ async function runTool(
     }
     case "create_offtime": {
       const a = parseArgs(createOfftimeSchema, args);
+      // Task 20 duplicate-create guard (live data: Classes & Tuition ×3,
+      // Thursday Travel ×2): a "change my off-time" that the model re-reports
+      // as a create must not stack another row for the same commitment. The
+      // frame already has an id — tell the model to update THAT one instead.
+      // Compares case-insensitively (and trimmed, on both sides); a genuinely
+      // new title still creates normally.
+      const wanted = a.title.trim().toLowerCase();
+      const existing = (await listFixedEvents(env)).find(
+        (event) => event.title.trim().toLowerCase() === wanted,
+      );
+      if (existing !== undefined) {
+        // Fenced `error: …` for the model; no row, so no `changes` entry.
+        throw new HttpError(
+          409,
+          `an off-time titled "${a.title}" already exists (id ${existing.id}). Use update_offtime with that id instead.`,
+        );
+      }
       const fixedEvent = await insertFixedEvent(env, {
         title: a.title,
         recurRule: a.recurRule,

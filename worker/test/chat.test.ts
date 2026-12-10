@@ -859,4 +859,145 @@ describe("POST /api/chat", () => {
     expect(events.at(-1)).toEqual({ type: "error", message: "chat_failed" });
     expect(events.filter((event) => event.type === "error")).toHaveLength(1);
   });
+
+  // Task 20: off-time edits must never turn into duplicate creates ----------
+
+  it("(x) the fenced context carries every off-time's id, so edits can address the row", async () => {
+    // Live data: every "change my classes" became a NEW create_offtime row
+    // (Classes ×3) because the prompt-bound fixedEvents array had no id.
+    await seedFixture(); // one frame, titled "Commute"
+    const frame = await env.DB.prepare("SELECT id FROM fixed_events WHERE title = ?")
+      .bind("Commute")
+      .first<{ id: string }>();
+    callModelMock.mockResolvedValue(JSON.stringify({ final: "ok" }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "change my commute to 30 minutes" }),
+    });
+
+    expect(chat.status).toBe(200);
+    const system = messagesOf(0).find((message) => message.role === "system")!;
+    const fence = /<context>[\s\S]*?<\/context>/.exec(system.content);
+    expect(fence).not.toBeNull();
+    // Pretty-printed snapshot → the exact `"id": "<uuid>"` line.
+    expect(fence![0]).toContain(`"id": "${frame!.id}"`);
+  });
+
+  it("(y) the prompt tells the model to update existing off-times by id, with the BYDAY day map", async () => {
+    callModelMock.mockResolvedValue(JSON.stringify({ final: "ok" }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "hi" }),
+    });
+
+    expect(chat.status).toBe(200);
+    const system = messagesOf(0).find((message) => message.role === "system")!;
+    // The update-vs-create rule (the model must not stack a second frame).
+    expect(system.content).toContain("Off-times in the context carry `id` values");
+    expect(system.content).toContain(
+      "never create a second frame for the same commitment",
+    );
+    expect(system.content).toContain("Use `create_offtime` only for a genuinely new commitment");
+    expect(system.content).toContain("Use `delete_offtime` to remove one");
+    // "Sunday to Tuesday" → BYDAY=SU,MO,TU.
+    expect(system.content).toContain(
+      "SU=Sunday, MO=Monday, TU=Tuesday, WE=Wednesday, TH=Thursday, FR=Friday, SA=Saturday",
+    );
+  });
+
+  it("(z) create_offtime on an existing title (any case) → no second row, no change, update hint", async () => {
+    const existing = await insertFixedEvent(env, {
+      title: "Classes & Tuition",
+      recurRule: "FREQ=WEEKLY;BYDAY=MO,WE",
+      startTime: "16:00",
+      durationMinutes: 90,
+      bufferBeforeMinutes: 0,
+      bufferAfterMinutes: 0,
+    });
+    callModelMock
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          tool: "create_offtime",
+          // Different case: the guard compares case-insensitively.
+          args: {
+            title: "classes & tuition",
+            recurRule: "FREQ=WEEKLY;BYDAY=SA",
+            startTime: "10:00",
+            durationMinutes: 60,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({ final: "Use update_offtime with that id instead." }),
+      );
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "move my classes & tuition to Saturday" }),
+    });
+
+    expect(chat.status).toBe(200);
+    // Nothing was inserted → nothing for the client to refetch.
+    expect(changesOf(chat.body)).toEqual([]);
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM fixed_events").first<{
+      n: number;
+    }>();
+    expect(count!.n).toBe(1);
+    // The single row is untouched (still the Monday+Wednesday frame).
+    const row = await env.DB.prepare(
+      "SELECT recur_rule, start_time FROM fixed_events WHERE id = ?",
+    )
+      .bind(existing.id)
+      .first<{ recur_rule: string; start_time: string }>();
+    expect(row).toMatchObject({
+      recur_rule: "FREQ=WEEKLY;BYDAY=MO,WE",
+      start_time: "16:00",
+    });
+
+    // The model is told, inside the fence, which row to update next round.
+    const note = messagesOf(1).at(-1)!;
+    expect(note.role).toBe("user");
+    expect(note.content).toContain("<tool_result>");
+    expect(note.content).toContain("already exists");
+    expect(note.content).toContain(existing.id);
+    expect(note.content).toContain("update_offtime");
+    expect(note.content).toContain("</tool_result>");
+  });
+
+  it("(aa) create_offtime with a genuinely new title still creates the frame", async () => {
+    await insertFixedEvent(env, {
+      title: "Classes & Tuition",
+      recurRule: "FREQ=WEEKLY;BYDAY=MO,WE",
+      startTime: "16:00",
+      durationMinutes: 90,
+      bufferBeforeMinutes: 0,
+      bufferAfterMinutes: 0,
+    });
+    callModelMock
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          tool: "create_offtime",
+          args: {
+            title: "Gym",
+            recurRule: "FREQ=WEEKLY;BYDAY=TU",
+            startTime: "06:00",
+            durationMinutes: 45,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(JSON.stringify({ final: "Added your gym time." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "add gym every tuesday at 6am" }),
+    });
+
+    expect(chat.status).toBe(200);
+    const changes = changesOf(chat.body);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].tool).toBe("create_offtime");
+
+    const titles = await env.DB.prepare("SELECT title FROM fixed_events ORDER BY rowid").all<{
+      title: string;
+    }>();
+    expect(titles.results.map((row) => row.title)).toEqual(["Classes & Tuition", "Gym"]);
+  });
 });
