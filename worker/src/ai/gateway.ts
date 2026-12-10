@@ -41,6 +41,17 @@ const CACHE_TTL_SECONDS = 300;
 // overrides this (tests inject milliseconds).
 const GATEWAY_TIMEOUT_MS = 120_000;
 
+/**
+ * Generation-grade upstream bound (300 000 ms), passed per call site by the
+ * generation family: the generation prompt, its single repair re-call, the
+ * bounded validation fixer's calls, and milestone generation. Each of those is
+ * a large-output call that legitimately takes 40–90 s (live 2026-12-11), so the
+ * chat-sized 120 s bound cut them off exactly at the limit (120 111 ms → 502
+ * `generation_failed`). Chat keeps the 120 s default: a chat reply that takes
+ * five minutes is a hang, not a slow answer.
+ */
+export const GENERATION_TIMEOUT_MS = 300_000;
+
 // Local token bucket: epoch-minute -> call timestamps within that minute.
 // In-isolate Map by design (dev path; prod additionally has the gateway limit).
 const buckets = new Map<number, number[]>();

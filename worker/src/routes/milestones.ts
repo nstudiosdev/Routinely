@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Env } from "../env";
 import { buildGenerationContext, type GenerationContext } from "../ai/context";
 import {
+  GENERATION_TIMEOUT_MS,
   callModel,
   RateLimitedError,
   type ChatMessage,
@@ -357,7 +358,12 @@ async function generateMilestones(
   const blocks = await routineBlocksForDay(env, day);
   const messages = buildMilestoneMessages(context, day, blocks);
 
-  const raw = await invokeModel({ messages, model: spec.id }, env);
+  // Milestone generation is a generation-grade call (live 2026-12-11: 33–44 s),
+  // so it carries the 300 s bound — not the chat-sized 120 s default.
+  const raw = await invokeModel(
+    { messages, model: spec.id, timeoutMs: GENERATION_TIMEOUT_MS },
+    env,
+  );
 
   const drafts = parseMilestoneOutput(raw);
   if (drafts === null) throw new HttpError(422, "malformed milestone output");

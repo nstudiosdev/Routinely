@@ -261,6 +261,9 @@ export interface FixLoopResult {
  *   caller surfaces them; nothing is silently accepted).
  * - `RateLimitedError` is never caught or retried here: it propagates so the
  *   route can answer a clean 429.
+ * - `timeoutMs` is the gateway bound per call (Task 19: the generation flow
+ *   passes its 300 s generation-grade bound; `undefined` keeps the gateway's
+ *   120 s default).
  */
 export async function runValidationLoop(
   blocks: ScheduleBlock[],
@@ -269,6 +272,7 @@ export async function runValidationLoop(
   settings: UserSettings,
   env: Env,
   model?: string,
+  timeoutMs?: number,
 ): Promise<FixLoopResult> {
   let current = blocks;
   let residual = validateRoutine(current, fixed, tasks, settings);
@@ -281,6 +285,7 @@ export async function runValidationLoop(
       {
         messages: buildFixMessages(current, residual, fixed, tasks, settings),
         model,
+        ...(timeoutMs !== undefined && { timeoutMs }),
       },
       env,
     );

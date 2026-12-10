@@ -22,6 +22,8 @@ import type { Env } from "../src/env";
 vi.mock("../src/ai/gateway", () => ({
   callModel: vi.fn(),
   RateLimitedError: class RateLimitedError extends Error {},
+  // Task 19: the generation flow imports the shared bound from this module.
+  GENERATION_TIMEOUT_MS: 300_000,
 }));
 const callModelMock = vi.mocked(callModel);
 
@@ -194,6 +196,11 @@ describe("POST /api/routines/generate", () => {
     expect(callModelMock).toHaveBeenCalledTimes(4);
     expect(promptOf(0)).toContain("Learn guitar");
     expect(promptOf(0)).toContain(taskId);
+    // Task 19: generation-grade timeout on EVERY call in this flow — the
+    // generation call AND the fixer's calls (threaded through runValidationLoop).
+    for (const call of callModelMock.mock.calls) {
+      expect(call[0].timeoutMs).toBe(300_000);
+    }
     expect(generated.body.iterations).toBe(3);
     const residual = generated.body.residual as Array<{ rule: string }>;
     expect(residual).toHaveLength(1);
@@ -306,6 +313,20 @@ describe("POST /api/routines/generate", () => {
     expect(generated.status).toBe(401);
     expect(typeof generated.body.error).toBe("string");
     expect(callModelMock).not.toHaveBeenCalled();
+  });
+
+  // Task 19 (live 2026-12-11): generation calls take 40–90 s each, so the
+  // chat-sized 120 s gateway bound killed them (120 111 ms → 502). The
+  // generation request must carry the 300 s generation-grade bound.
+  it("generation's ModelRequest carries the generation-grade timeoutMs (300 000)", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(blocksJson(taskId));
+
+    const generated = await post("/api/routines/generate");
+
+    expect(generated.status).toBe(200);
+    expect(callModelMock).toHaveBeenCalledTimes(1);
+    expect(callModelMock.mock.calls[0][0]).toMatchObject({ timeoutMs: 300_000 });
   });
 });
 

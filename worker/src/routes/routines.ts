@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Env } from "../env";
 import {
+  GENERATION_TIMEOUT_MS,
   RateLimitedError,
   callModel,
   type ChatMessage,
@@ -161,6 +162,7 @@ async function invokeModel(req: ModelRequest, env: Env): Promise<string> {
  * loop surfaces as a clean 429; any other upstream failure becomes a 502) and,
  * like it, never retries: the fixer's own cap (3) is the only bound. The loop
  * runs BEFORE any persistence, so a rejection here leaves no routine row.
+ * Fixer calls are generation-grade too, so the 300 s bound is threaded through.
  */
 async function invokeFixLoop(
   blocks: ScheduleBlock[],
@@ -171,7 +173,15 @@ async function invokeFixLoop(
   model?: string,
 ): Promise<FixLoopResult> {
   try {
-    return await runValidationLoop(blocks, fixed, tasks, settings, env, model);
+    return await runValidationLoop(
+      blocks,
+      fixed,
+      tasks,
+      settings,
+      env,
+      model,
+      GENERATION_TIMEOUT_MS,
+    );
   } catch (error) {
     if (error instanceof RateLimitedError) throw new HttpError(429, "rate_limited");
     // Same passthrough as invokeModel: the gateway timeout keeps its 502.
@@ -241,7 +251,10 @@ export async function performGeneration(
   const taskIds = new Set(tasks.map((task) => task.id));
   const messages = buildGenerationMessages(context);
 
-  let raw = await invokeModel({ messages, model: options.model }, env);
+  let raw = await invokeModel(
+    { messages, model: options.model, timeoutMs: GENERATION_TIMEOUT_MS },
+    env,
+  );
   let outcome = parseModelOutput(raw, taskIds);
   if (outcome === null) {
     // Exactly one bounded repair re-call, then stop — never a retry loop.
@@ -249,7 +262,10 @@ export async function performGeneration(
       ...messages,
       { role: "user", content: REPAIR_MESSAGE },
     ];
-    raw = await invokeModel({ messages: repair, model: options.model }, env);
+    raw = await invokeModel(
+      { messages: repair, model: options.model, timeoutMs: GENERATION_TIMEOUT_MS },
+      env,
+    );
     outcome = parseModelOutput(raw, taskIds);
     if (outcome === null) throw new HttpError(422, "generation_failed");
   }

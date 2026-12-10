@@ -25,6 +25,8 @@ import type { Env } from "../src/env";
 vi.mock("../src/ai/gateway", () => ({
   callModel: vi.fn(),
   RateLimitedError: class RateLimitedError extends Error {},
+  // Task 19: the generation flow imports the shared bound from this module.
+  GENERATION_TIMEOUT_MS: 300_000,
 }));
 const callModelMock = vi.mocked(callModel);
 
