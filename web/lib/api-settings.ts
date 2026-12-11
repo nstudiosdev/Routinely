@@ -31,15 +31,28 @@ export async function getSettings(): Promise<{ settings: ChatSettings }> {
   return apiRequest<{ settings: ChatSettings }>("GET", "/settings");
 }
 
+const HHMM = /^\d{2}:\d{2}$/;
+/** Grid bounds — used only when the stored hours are unset/invalid. */
+const DEFAULT_HOURS_START = "07:00";
+const DEFAULT_HOURS_END = "23:00";
+
 export async function putSettings(
   patch: PutSettingsPatch,
 ): Promise<{ settings: { availableHoursStart: string; availableHoursEnd: string } }> {
   const current = await getSettings();
+  // The worker requires BOTH hours as strict HH:MM. A fresh profile stores
+  // them as "" (unset), so a model-only change must not forward "" — fall
+  // back to the grid bounds; an explicit (even invalid) patch is passed
+  // through so the server's validation message reaches the user.
+  const storedStart = current.settings.availableHoursStart;
+  const storedEnd = current.settings.availableHoursEnd;
   const body: ChatSettings = {
     availableHoursStart:
-      patch.availableHoursStart ?? current.settings.availableHoursStart,
+      patch.availableHoursStart ??
+      (HHMM.test(storedStart) ? storedStart : DEFAULT_HOURS_START),
     availableHoursEnd:
-      patch.availableHoursEnd ?? current.settings.availableHoursEnd,
+      patch.availableHoursEnd ??
+      (HHMM.test(storedEnd) ? storedEnd : DEFAULT_HOURS_END),
   };
   const model = patch.model ?? current.settings.model;
   if (model !== undefined) body.model = model;

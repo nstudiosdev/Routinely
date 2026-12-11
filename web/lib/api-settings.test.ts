@@ -26,7 +26,7 @@ const STORED = {
   },
 };
 
-function installFetch(): void {
+function installFetch(stored: typeof STORED = STORED): void {
   seen.length = 0;
   (globalThis as unknown as { fetch: unknown }).fetch = vi.fn(
     async (url: unknown, init?: { method?: string; body?: string }) => {
@@ -41,7 +41,7 @@ function installFetch(): void {
                 availableHoursEnd: (body as Record<string, string>)["availableHoursEnd"],
               },
             }
-          : STORED;
+          : stored;
       return {
         ok: true,
         status: 200,
@@ -89,6 +89,23 @@ describe("api-settings", () => {
         availableHoursStart: "08:00",
         availableHoursEnd: "22:00",
         model: "nvidia/nemotron-3.5-bolt-e4b",
+      },
+    });
+  });
+
+  it("a model-only change with UNSET hours falls back to the grid window", async () => {
+    installFetch({
+      settings: { availableHoursStart: "", availableHoursEnd: "", model: "nvidia/nemotron-3.5-bolt-e4b" },
+    });
+
+    await putSettings({ model: "nvidia/nemotron-3-ultra-550b-a55b" });
+
+    expect(seen[1]).toMatchObject({
+      method: "PUT",
+      body: {
+        availableHoursStart: "07:00",
+        availableHoursEnd: "23:00",
+        model: "nvidia/nemotron-3-ultra-550b-a55b",
       },
     });
   });
