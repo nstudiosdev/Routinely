@@ -84,22 +84,20 @@ export default function OfTimeList({
   onRemove,
 }: OfTimeListProps): React.ReactElement {
   if (offtimes.length === 0) {
-    return <p className="note">No time frames yet — add the first one below.</p>;
+    return <p className="note">No time frames yet. Add the first one below.</p>;
   }
   return (
     <>
       {offtimes.map((offtime) => (
         <div className="frame" key={offtime.id} data-offtime-id={offtime.id}>
-          <div className="swatch"></div>
           <div className="meta">
             <b>{offtime.title}</b>
             <span>
-              {offtime.startTime} – {endTime(offtime.startTime, offtime.durationMinutes)}{" "}
-              · every week
+              {offtime.startTime}-{endTime(offtime.startTime, offtime.durationMinutes)}
             </span>
           </div>
+          <span className="days">{daySummary(offtime.recurRule)}</span>
           <div className="acts">
-            <span className="days">{daySummary(offtime.recurRule)}</span>
             <button
               className="btn ghost small"
               type="button"

@@ -7,11 +7,9 @@
 import WeekGrid from "../../components/routine/WeekGrid.tsx";
 
 export default function RoutinePage(): React.ReactElement {
+  // The topbar already names the screen; a second heading would repeat it.
   return (
     <div className="view">
-      <div className="page-head">
-        <h2>Routine review</h2>
-      </div>
       <WeekGrid />
     </div>
   );

@@ -37,21 +37,22 @@ function formatMinutes(minutes: number): string {
   return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
 }
 
-/** Grid placement in mockup convention: hour row + quarter offsets. */
+/** Grid placement: full 24-hour canvas, 36px rows (15 min = 9px). */
 export function blockPlacement(
   displayIndex: number,
   start: number,
   end: number,
 ): { gridColumn: number; gridRow: string; marginTop: number; height: number } {
+  const ROW = 36;
   const startHour = start / 60;
   const durationHours = Math.max(end - start, 15) / 60;
-  const row = Math.floor(startHour) - 7 + 2;
+  const row = Math.floor(startHour) + 2;
   const span = Math.max(Math.ceil(startHour + durationHours) - Math.floor(startHour), 1);
   return {
     gridColumn: displayIndex + 2,
     gridRow: `${row} / span ${span}`,
-    marginTop: Math.round((startHour - Math.floor(startHour)) * 48) + 6,
-    height: Math.max(Math.round(durationHours * 48) - 12, 14),
+    marginTop: Math.round((startHour - Math.floor(startHour)) * ROW) + 3,
+    height: Math.max(Math.round(durationHours * ROW) - 6, 14),
   };
 }
 
@@ -161,8 +162,12 @@ export default function RoutineBlock({
       ? "obligation"
       : "hobby"
     : KIND_CLASS[block.kind];
-  const label = task?.title ?? (block.kind === "fixed" ? "Fixed" : "Flexible");
-  const className = `block ${taskClass}${draft ? " draft" : ""}${
+  const label = task?.title ?? (block.kind === "fixed" ? "Fixed block" : "Block");
+  const shownDuration = Math.max(shown.end - shown.start, 15);
+  const durationLabel =
+    shownDuration >= 60 ? `${+(shownDuration / 60).toFixed(1)} h` : `${shownDuration} min`;
+  const sizeClass = shownDuration >= 90 ? " tall" : shownDuration <= 30 ? " short" : "";
+  const className = `block ${taskClass}${sizeClass}${draft ? " draft" : ""}${
     mode === "drag" ? " dragging" : ""
   }${mode === "resize" ? " resizing" : ""}`;
 
@@ -209,7 +214,7 @@ export default function RoutineBlock({
       />
       <div className="n">{label}</div>
       <span className="t">
-        {formatMinutes(shown.start)}–{formatMinutes(shown.end)}
+        {durationLabel}
       </span>
       <div
         aria-hidden

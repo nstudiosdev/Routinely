@@ -34,6 +34,8 @@ import {
 import { ApiError } from "../../lib/api.ts";
 import {
   GRID_MINUTES,
+  DAY_START,
+  DAY_END,
   WEEK_COLUMN_ORDER,
   applyDrag,
   clampResize,
@@ -500,10 +502,13 @@ export function createRoutineGridController(
 export const PX_PER_HOUR = 48;
 export const MIN_PER_PX = 60 / PX_PER_HOUR;
 
-const HOURS = Array.from({ length: 17 }, (_, index) => 7 + index);
+const HOURS = Array.from({ length: 24 }, (_, index) => index);
 
-function padHour(hour: number): string {
-  return `${String(hour).padStart(2, "0")}:00`;
+/** 24-hour canvas, 12-hour labels: 12 AM, 1 AM, ... 12 PM, ... 11 PM. */
+function hourLabel(hour: number): string {
+  const suffix = hour < 12 ? "AM" : "PM";
+  const display = hour % 12 === 0 ? 12 : hour % 12;
+  return `${display} ${suffix}`;
 }
 
 export interface GridMetrics {
@@ -520,14 +525,16 @@ export function useGridMetrics(
   return {
     toMinutes: (clientY: number) => {
       const box = rect();
-      if (!box || box.height <= 0) return 7 * 60;
-      const ratio = (clientY - box.top) / box.height;
-      return 7 * 60 + ratio * 16 * 60;
+      const HEADER = 52; // sticky day-name row
+      if (!box || box.height <= HEADER) return 7 * 60;
+      const ratio = (clientY - box.top - HEADER) / (box.height - HEADER);
+      const minutes = Math.round(ratio * 24 * 60);
+      return Math.min(Math.max(minutes, 0), 24 * 60);
     },
     columnIndexAt: (clientX: number) => {
       const box = rect();
-      if (!box || box.width <= 48) return 0;
-      const gutter = 48;
+      if (!box || box.width <= 40) return 0;
+      const gutter = 40;
       const columnWidth = (box.width - gutter) / 7;
       const index = Math.floor((clientX - box.left - gutter) / columnWidth);
       return Math.min(Math.max(index, 0), 6);
@@ -579,6 +586,23 @@ export default function WeekGrid(): React.ReactElement {
   function handleResize(blockId: string, edge: ResizeEdge, proposed: number): void {
     void controller.resizeBlock(blockId, edge, proposed);
   }
+
+  // Per-day capacity for the column headers (window minus off-times and blocks).
+  function statsFor(day: number): { free: number; ratio: number } {
+    const windowMinutes = DAY_END - DAY_START;
+    const busy =
+      snapshot.blocks
+        .filter((block) => block.day === day)
+        .reduce((sum, block) => sum + (block.end - block.start), 0) +
+      (snapshot.bands[day] ?? []).reduce((sum, band) => sum + (band.end - band.start), 0);
+    const free = Math.max(0, windowMinutes - busy);
+    return { free, ratio: Math.round(Math.min(100, (busy / windowMinutes) * 100)) };
+  }
+
+  const today = new Date().getDay();
+  const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+  const showNow = nowMinutes >= 0 && nowMinutes <= 24 * 60;
+  const weekMinutes = snapshot.blocks.reduce((sum, block) => sum + (block.end - block.start), 0);
 
   return (
     <div className="grid-wrap">
@@ -654,12 +678,22 @@ export default function WeekGrid(): React.ReactElement {
         <div className="grid-scroll">
           <div className="grid" ref={gridRef}>
             <div className="corner" />
-            {WEEK_COLUMN_ORDER.map((day, index) => (
-              <DayColumn.Header key={day} day={day} displayIndex={index} />
-            ))}
+            {WEEK_COLUMN_ORDER.map((day, index) => {
+              const stats = statsFor(day);
+              return (
+                <DayColumn.Header
+                  key={day}
+                  day={day}
+                  displayIndex={index}
+                  freeMinutes={stats.free}
+                  busyRatio={stats.ratio}
+                  isToday={day === today}
+                />
+              );
+            })}
             {HOURS.map((hour) => (
-              <div key={hour} className="hour" style={{ gridRow: hour - 7 + 2 }}>
-                {padHour(hour)}
+              <div key={hour} className={`hour${hour < 7 || hour >= 23 ? " off" : ""}`} style={{ gridRow: hour + 2 }}>
+                {hourLabel(hour)}
               </div>
             ))}
             {WEEK_COLUMN_ORDER.map((day, index) => (
@@ -677,6 +711,17 @@ export default function WeekGrid(): React.ReactElement {
                 onResize={handleResize}
               />
             ))}
+            {showNow ? (
+              <div
+                className="nowline"
+                aria-hidden="true"
+                title={`Now ${String(Math.floor(nowMinutes / 60)).padStart(2, "0")}:${String(nowMinutes % 60).padStart(2, "0")}`}
+                style={{
+                  gridRow: Math.floor(nowMinutes / 60) + 2,
+                  marginTop: `${Math.round(((nowMinutes % 60) * 36) / 60)}px`,
+                }}
+              />
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -684,13 +729,19 @@ export default function WeekGrid(): React.ReactElement {
         <span className="l-ob"><i></i>Obligation</span>
         <span className="l-hob"><i></i>Hobby</span>
         <span className="l-draft"><i></i>Proposed</span>
-        <span className="l-off"><i></i>Off-time (immovable)</span>
-        <span style={{ marginLeft: "auto" }}>07:00 – 23:00</span>
+        <span className="l-off"><i></i>Off-time</span>
+        <span className="l-now"><i></i>Now</span>
+        <span className="mono" style={{ marginLeft: "auto" }}>07:00-23:00</span>
       </div>
-      <p style={{ fontSize: 12.5, color: "var(--muted-fg)", marginTop: 10 }}>
-        Dashed blocks are the assistant&apos;s proposal — send <b>Accept</b> in the
-        chat to lock them in, or <b>Regenerate</b> for a fresh take.
-      </p>
+      <div className="note" style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "8px 12px" }}>
+        <span>
+          Drag a block to move it. Drag its top or bottom edge to resize.
+          Off-time bands cannot be scheduled over.
+        </span>
+        <span className="mono">
+          {snapshot.blocks.length} blocks, {+(weekMinutes / 60).toFixed(1)} h scheduled
+        </span>
+      </div>
     </div>
   );
 }

@@ -272,9 +272,10 @@ describe("generation auto-runs the bounded validation fixer (spec §4/§6)", () 
     expect(fixerCalls).toHaveLength(MAX_FIX_ITERATIONS);
     expect(isFixerCall(0)).toBe(false);
 
-    // The (still-violating) draft went through the same persistence path.
+    // The (still-violating) draft went through the same persistence path; the
+    // sanitizer drops the overlapping block, so only one row is stored.
     expect(await countRows("routines")).toBe(1);
-    expect(await countRows("schedule_blocks")).toBe(2);
+    expect(await countRows("schedule_blocks")).toBe(1);
     expect((await getRoutineRow(generated.body.routineId as string))?.status).toBe(
       "draft",
     );

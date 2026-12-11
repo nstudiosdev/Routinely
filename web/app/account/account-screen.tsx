@@ -201,9 +201,8 @@ export default function AccountPage(): React.ReactElement {
   return (
     <div className="view" id="view-settings">
       <div className="panel" style={{ maxWidth: "min(480px,100%)", marginTop: "4px" }}>
-        <h3>Account</h3>
-        <div className="sub">Signed in with Google.</div>
-        <div className="frame" style={{ marginBottom: 0 }}>
+        <div className="sub" style={{ paddingTop: "12px" }}>Signed in with Google.</div>
+        <div className="identity" style={{ padding: "0 12px 12px" }}>
           <div
             className="avatar"
             style={{ width: "40px", height: "40px", fontSize: "14px" }}

@@ -306,7 +306,36 @@ function sanitizeBlockBounds(blocks: NewScheduleBlock[]): {
     deduped.push(block);
   }
 
-  return { blocks: deduped, adjustments };
+  // No two blocks may share time on the same day: a draft with overlaps is
+  // never persisted. Blocks are sorted by start; any block starting before the
+  // previous one ends is dropped with a residual entry.
+  const byDay = new Map<number, NewScheduleBlock[]>();
+  for (const block of deduped) {
+    const list = byDay.get(block.day) ?? [];
+    list.push(block);
+    byDay.set(block.day, list);
+  }
+  const nonOverlapping: NewScheduleBlock[] = [];
+  for (const [day, list] of byDay) {
+    list.sort((a, b) => (blockMinutes(a.start) ?? 0) - (blockMinutes(b.start) ?? 0));
+    let lastEnd = -1;
+    for (const block of list) {
+      const start = blockMinutes(block.start) ?? 0;
+      const end = blockMinutes(block.end) ?? 0;
+      if (start < lastEnd) {
+        adjustments.push({
+          rule: "overlap",
+          blockId: block.id,
+          message: `Block ${block.start}–${block.end} on day ${day} overlaps another block; dropped`,
+        });
+        continue;
+      }
+      lastEnd = end;
+      nonOverlapping.push(block);
+    }
+  }
+
+  return { blocks: nonOverlapping, adjustments };
 }
 
 interface GenerationOptions {

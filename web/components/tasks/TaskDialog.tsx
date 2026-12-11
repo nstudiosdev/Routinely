@@ -328,7 +328,7 @@ export default function TaskDialog({
             <label>Documents</label>
             <div className="docs">
               {chips.length === 0 && documents.length === 0 ? (
-                <span className="docs-empty">No documents yet — attach a PDF.</span>
+                <span className="docs-empty">No documents yet. Attach a PDF.</span>
               ) : (
                 <>
                   {chips.map((filename) => (

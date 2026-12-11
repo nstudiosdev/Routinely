@@ -63,10 +63,17 @@ export default function TaskList({
   onRemove,
 }: TaskListProps): React.ReactElement {
   if (tasks.length === 0) {
-    return <p className="note">No tasks yet — add the first one below.</p>;
+    return <p className="note">No tasks yet - add the first one below.</p>;
   }
   return (
     <>
+      <div className="task-head" aria-hidden="true">
+        <span>Type</span>
+        <span>Task</span>
+        <span>Estimate</span>
+        <span>Deadline</span>
+        <span style={{ textAlign: "right" }}>Actions</span>
+      </div>
       {tasks.map((task) => (
         <TaskCard
           key={task.id}

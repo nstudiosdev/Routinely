@@ -132,8 +132,7 @@ export default function TasksPage(): React.ReactElement {
         }}
       />
       <p className="note">
-        Attach documents from the edit dialog (paperclip) — PDF text is
-        extracted client-side, summarized by the worker queue.
+        Attach documents in the edit dialog. PDF text is extracted in your browser before it reaches the server.
       </p>
       {dialog ? (
         <TaskDialog

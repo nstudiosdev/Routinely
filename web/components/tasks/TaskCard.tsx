@@ -3,7 +3,6 @@
 "use client";
 
 import type { Task } from "../../lib/api-tasks.ts";
-
 export function factsFor(task: Task): string {
   if (task.type === "hobby") {
     // Hobbies are normally minutes/day, but a chat-created or legacy row may
@@ -14,8 +13,16 @@ export function factsFor(task: Task): string {
   }
   const parts = [`${task.estHoursPerWeek} h/week`];
   if (task.acceptanceCriteria) parts.push(`acceptance: ${task.acceptanceCriteria}`);
-  if (task.deadline) parts.push(`due ${task.deadline}`);
   return parts.join(" · ");
+}
+
+/** "2026-12-21T00:00:00.000" → "Dec 21" (empty when unset). */
+export function deadlineLabel(deadline: string | null): string {
+  if (!deadline) return "-";
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(deadline);
+  if (match === null) return deadline;
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${months[Number(match[2]) - 1]} ${Number(match[3])}`;
 }
 
 export interface TaskCardProps {
@@ -43,17 +50,12 @@ export default function TaskCard({
         <div className="facts">{factsFor(task)}</div>
         {latestDocument ? <span className="pdf-chip">{latestDocument}</span> : null}
       </div>
-      <span className="meta">{task.deadline ?? ""}</span>
+      <span className="meta mono">{deadlineLabel(task.deadline)}</span>
       <button className="edit" aria-label={`Edit ${task.title}`} onClick={() => onEdit(task)}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <path d="M12 20h9" />
-          <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
-        </svg>
+        Edit
       </button>
       <button className="x" aria-label={`Remove ${task.title}`} onClick={() => onRemove(task)}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
-          <path d="M6 6l12 12M18 6 6 18" />
-        </svg>
+        Remove
       </button>
     </div>
   );

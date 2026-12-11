@@ -155,26 +155,31 @@ describe("POST /api/routines/generate", () => {
     expect(typeof generated.body.routineId).toBe("string");
     expect(generated.body.version).toBe(1);
 
-    // Violations are computed deterministically (Task 9's validateRoutine)…
+    // Violations are computed deterministically (Task 9's validateRoutine) and
+    // the sanitizer drops the overlapping block: two tasks never share a time.
     const violations = generated.body.violations as Array<{
       rule: string;
       blockId: string;
+      message: string;
     }>;
-    expect(violations).toHaveLength(1);
-    expect(violations[0].rule).toBe("overlap");
+    expect(violations.length).toBeGreaterThanOrEqual(1);
+    expect(violations.every((violation) => violation.rule === "overlap")).toBe(true);
+    expect(
+      violations.some((violation) => violation.message.includes("overlaps another block")),
+    ).toBe(true);
 
-    // …and reference a block that really exists in schedule_blocks.
+    // Only the first block survives; the overlapping one is never persisted.
     const storedIds = await env.DB.prepare(
       "SELECT id FROM schedule_blocks WHERE routine_id = ?",
     )
       .bind(generated.body.routineId)
       .all<{ id: string }>();
-    expect(storedIds.results.map((r) => r.id)).toContain(violations[0].blockId);
+    expect(storedIds.results).toHaveLength(1);
 
     // D1 rows: draft routine + its two blocks.
     const routine = await getRoutineRow(generated.body.routineId as string);
     expect(routine?.status).toBe("draft");
-    expect(await countRows("schedule_blocks")).toBe(2);
+    expect(await countRows("schedule_blocks")).toBe(1);
     const first = await env.DB.prepare(
       `SELECT task_id, day_of_week, start_time, end_time, kind
        FROM schedule_blocks WHERE routine_id = ? ORDER BY start_time LIMIT 1`,
@@ -203,8 +208,8 @@ describe("POST /api/routines/generate", () => {
     }
     expect(generated.body.iterations).toBe(3);
     const residual = generated.body.residual as Array<{ rule: string }>;
-    expect(residual).toHaveLength(1);
-    expect(residual[0].rule).toBe("overlap");
+    expect(residual.length).toBeGreaterThanOrEqual(1);
+    expect(residual.every((violation) => violation.rule === "overlap")).toBe(true);
   });
 
   // Task 24: the generate response IS the grid's source of truth (client
@@ -813,8 +818,7 @@ describe("out-of-bounds drafts are sanitized before persistence", () => {
     }
   });
 
-  it("exact duplicate blocks are dropped with an overlap residual", async () => {
-    const taskId = await createTask("Learn guitar");
+  it("exact duplicate blocks are dropped with an overlap residual", async () => {    const taskId = await createTask("Learn guitar");
     callModelMock.mockResolvedValue(
       JSON.stringify({
         blocks: [
@@ -834,6 +838,29 @@ describe("out-of-bounds drafts are sanitized before persistence", () => {
     const residual = generated.body.residual as Array<{ rule: string; message: string }>;
     const dupes = residual.filter((violation) => violation.message.includes("duplicates"));
     expect(dupes).toHaveLength(2);
+  });
+
+  it("partially overlapping blocks are never persisted", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(
+      JSON.stringify({
+        blocks: [
+          { taskId, day: 1, start: "09:00", end: "11:00", kind: "flexible" },
+          // Starts before the first block ends: two tasks cannot share a time.
+          { taskId, day: 1, start: "10:00", end: "12:00", kind: "flexible" },
+        ],
+      }),
+    );
+
+    const generated = await post("/api/routines/generate");
+    expect(generated.status).toBe(200);
+    expect(await storedBlocks(generated.body.routineId as string)).toEqual([
+      { start_time: "09:00", end_time: "11:00" },
+    ]);
+    const residual = generated.body.residual as Array<{ rule: string; message: string }>;
+    const overlaps = residual.filter((violation) => violation.message.includes("overlaps another block"));
+    expect(overlaps).toHaveLength(1);
+    expect(overlaps[0].message).toContain("10:00–12:00");
   });
 });
 

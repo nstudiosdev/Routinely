@@ -10,7 +10,7 @@ import { DAY_LABELS } from "../../lib/slots.ts";
 import RoutineBlock, { blockPlacement, type BlockCallbacks } from "./RoutineBlock.tsx";
 import type { GridMetrics } from "./WeekGrid.tsx";
 
-export const HOURS = Array.from({ length: 17 }, (_, index) => 7 + index);
+export const HOURS = Array.from({ length: 24 }, (_, index) => index);
 
 /** One immovable off-time band drawn behind the day's blocks. */
 export interface OfftimeBand {
@@ -60,8 +60,8 @@ export default function DayColumn({
         <div
           key={hour}
           data-day-col={day}
-          className={`cell${today}`}
-          style={{ gridColumn: displayIndex + 2, gridRow: hour - 7 + 2 }}
+          className={`cell${today}${hour < 7 || hour >= 23 ? " off" : ""}`}
+          style={{ gridColumn: displayIndex + 2, gridRow: hour + 2 }}
         />
       ))}
       {bands.map((band) => {
@@ -106,10 +106,30 @@ export default function DayColumn({
   );
 }
 
-function Header({ day, displayIndex }: { day: number; displayIndex: number }): React.ReactElement {
+function Header({
+  day,
+  displayIndex,
+  freeMinutes,
+  busyRatio,
+  isToday,
+}: {
+  day: number;
+  displayIndex: number;
+  freeMinutes: number;
+  busyRatio: number;
+  isToday: boolean;
+}): React.ReactElement {
+  const free = freeMinutes >= 60 ? `${+(freeMinutes / 60).toFixed(1)} h free` : `${freeMinutes} min free`;
   return (
-    <div className="dayname" style={{ gridColumn: displayIndex + 2 }}>
-      {DAY_LABELS[day]?.slice(0, 3) ?? ""}
+    <div
+      className={`dayname${isToday ? " today" : ""}`}
+      style={{ gridColumn: displayIndex + 2 }}
+    >
+      <span className="d">{DAY_LABELS[day]?.slice(0, 3) ?? ""}</span>
+      <span className="free">{freeMinutes > 0 ? free : "full"}</span>
+      <span className="load" aria-hidden="true">
+        <i style={{ width: `${busyRatio}%` }} />
+      </span>
     </div>
   );
 }
