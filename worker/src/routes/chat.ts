@@ -107,8 +107,12 @@ const hhmmSchema = z
 const createTaskSchema = z.object({
   title: z.string().min(1).max(500),
   type: taskTypeSchema,
+  // Models see BOTH naming styles (tool args vs stored fields) and use either;
+  // accept both so a correct number is never silently dropped.
   hoursPerWeek: z.number().min(0).optional(),
+  estHoursPerWeek: z.number().min(0).optional(),
   minutesPerDay: z.number().min(0).optional(),
+  estMinutesPerDay: z.number().min(0).optional(),
 });
 
 const updateTaskSchema = z
@@ -549,8 +553,8 @@ async function runTool(
         type: a.type,
         source: "manual",
         weight: null,
-        estHoursPerWeek: a.hoursPerWeek ?? 0,
-        estMinutesPerDay: a.minutesPerDay ?? 0,
+        estHoursPerWeek: a.hoursPerWeek ?? a.estHoursPerWeek ?? 0,
+        estMinutesPerDay: a.minutesPerDay ?? a.estMinutesPerDay ?? 0,
         deadline: null,
         acceptanceCriteria: null,
         proofType: null,

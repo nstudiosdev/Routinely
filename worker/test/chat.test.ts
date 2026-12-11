@@ -1320,6 +1320,32 @@ describe("POST /api/chat", () => {
     expect(chat.body.reply).toBe("All done — task created.");
   });
 
+  it("(ak) create_task accepts estHoursPerWeek/estMinutesPerDay aliases", async () => {
+    callModelMock
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          tool: "create_task",
+          args: { title: "Linear drills", type: "obligation", estHoursPerWeek: 5 },
+        }),
+      )
+      .mockResolvedValueOnce(JSON.stringify({ final: "Added it." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "add linear algebra 5 hours a week" }),
+    });
+
+    expect(chat.status).toBe(200);
+    const response = await SELF.fetch(url("/api/tasks"), {
+      method: "GET",
+      headers: jsonHeaders(),
+    });
+    const body = (await response.json()) as {
+      tasks: Array<{ title: string; estHoursPerWeek: number }>;
+    };
+    const task = body.tasks.find((entry) => entry.title === "Linear drills");
+    expect(task?.estHoursPerWeek).toBe(5);
+  });
+
   it("(aj) create_task carries minutesPerDay into estMinutesPerDay", async () => {
     callModelMock
       .mockResolvedValueOnce(
