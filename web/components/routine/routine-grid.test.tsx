@@ -11,6 +11,7 @@ import {
   type LatestRoutinePayload,
   type RoutineBlockView,
 } from "./WeekGrid.tsx";
+import type { GenerateRoutineResult } from "../../lib/api-routine.ts";
 import { createRefreshController } from "./RefreshProvider.tsx";
 
 // Headless grid tests: the grid's data contract (fetch arms, optimistic drag
@@ -66,6 +67,40 @@ function mockDeps(
       return latest;
     }),
     patchBlock: vi.fn(patch),
+  };
+}
+
+// Task 23: the worker's `residual`/`violations` entries are what the fixer
+// could NOT repair (Task 22 clamps/drops out-of-bounds blocks). Two binding
+// carry-forwards: a residual entry may name a block that was DROPPED and never
+// persisted (dangling id — display only), and a fully-dropped draft persists
+// with ZERO blocks, which must never render as an empty-but-healthy week.
+const BOUNDS_CLAMPED = {
+  rule: "bounds",
+  blockId: "block-a",
+  message:
+    "Block 04:30–06:30 on day 1 lies outside 07:00–23:00; moved to 07:00–09:00",
+};
+
+const BOUNDS_DROPPED = {
+  rule: "bounds",
+  blockId: "block-dropped",
+  message:
+    "Block 23:00–23:59 on day 4 lies outside 07:00–23:00; dropped (59 min does not fit the 960 min window)",
+};
+
+function generationFixture(
+  overrides: Partial<GenerateRoutineResult> = {},
+): GenerateRoutineResult {
+  return {
+    routineId: "routine-1",
+    version: 3,
+    status: "draft",
+    blocks: [BLOCK_A, BLOCK_B],
+    violations: [],
+    iterations: 1,
+    residual: [],
+    ...overrides,
   };
 }
 
@@ -177,5 +212,151 @@ describe("routine-grid", () => {
     await vi.waitFor(() => {
       expect(deps.getLatestRoutine).toHaveBeenCalledTimes(2);
     });
+  });
+
+  // --- Task 23: unrepaired generation violations -----------------------------
+
+  it("generate response with 2 violations renders a persistent warning banner", async () => {
+    const grid = createRoutineGridController(mockDeps());
+    await grid.load();
+    grid.reportGeneration(
+      generationFixture({
+        violations: [BOUNDS_CLAMPED, BOUNDS_DROPPED],
+        residual: [BOUNDS_CLAMPED, BOUNDS_DROPPED],
+      }),
+    );
+    const snapshot = grid.getSnapshot();
+    expect(snapshot.violationBanner).toBeTruthy();
+    expect(snapshot.violationBanner).toContain("2 issue(s) could not be auto-fixed");
+    expect(snapshot.violationBanner).toContain(BOUNDS_CLAMPED.message);
+    expect(snapshot.violations).toHaveLength(2);
+    // A warning, never an error: the grid stays ready and interactive.
+    expect(snapshot.status).toBe("ready");
+    expect(snapshot.banner).toBeNull();
+  });
+
+  it("the warning survives the automatic refetch that follows a generation", async () => {
+    const deps = mockDeps();
+    const grid = createRoutineGridController(deps);
+    await grid.load();
+    grid.reportGeneration(
+      generationFixture({
+        violations: [BOUNDS_CLAMPED, BOUNDS_DROPPED],
+        residual: [BOUNDS_CLAMPED, BOUNDS_DROPPED],
+      }),
+    );
+    // Chat `changes` / generate `onChanged` re-run the load — the banner stays.
+    await grid.load();
+    expect(grid.getSnapshot().violationBanner).toContain(
+      "2 issue(s) could not be auto-fixed",
+    );
+    expect(grid.getSnapshot().violations).toHaveLength(2);
+  });
+
+  it("a clean generate response shows no banner", async () => {
+    const grid = createRoutineGridController(mockDeps());
+    await grid.load();
+    grid.reportGeneration(
+      generationFixture({
+        violations: [BOUNDS_CLAMPED],
+        residual: [BOUNDS_CLAMPED],
+      }),
+    );
+    expect(grid.getSnapshot().violationBanner).toBeTruthy();
+    // The next generation came back clean → the warning is cleared.
+    grid.reportGeneration(generationFixture());
+    const snapshot = grid.getSnapshot();
+    expect(snapshot.violationBanner).toBeNull();
+    expect(snapshot.violations).toEqual([]);
+  });
+
+  it("a manual refresh clears the warning", async () => {
+    const grid = createRoutineGridController(mockDeps());
+    await grid.load();
+    grid.reportGeneration(
+      generationFixture({
+        violations: [BOUNDS_CLAMPED, BOUNDS_DROPPED],
+        residual: [BOUNDS_CLAMPED, BOUNDS_DROPPED],
+      }),
+    );
+    await grid.refresh();
+    const snapshot = grid.getSnapshot();
+    expect(snapshot.violationBanner).toBeNull();
+    expect(snapshot.violations).toEqual([]);
+    expect(snapshot.status).toBe("ready");
+  });
+
+  it("dropped-block residual ids are display only — dangling ids are never looked up", async () => {
+    const deps = mockDeps();
+    const grid = createRoutineGridController(deps);
+    await grid.load();
+    grid.reportGeneration(
+      generationFixture({
+        // `block-dropped` was never persisted: it is absent from `blocks`.
+        blocks: [BLOCK_A],
+        violations: [BOUNDS_DROPPED],
+        residual: [BOUNDS_DROPPED],
+      }),
+    );
+    const snapshot = grid.getSnapshot();
+    expect(snapshot.violationBanner).toContain(BOUNDS_DROPPED.message);
+    expect(snapshot.violations[0]?.blockId).toBe("block-dropped");
+    // The persisted rows are untouched — the dangling id resolves to nothing.
+    expect(snapshot.blocks.map((block) => block.id)).toEqual(["block-a"]);
+  });
+
+  it("a draft whose every block was dropped says no blocks survived", async () => {
+    const grid = createRoutineGridController(mockDeps());
+    await grid.load();
+    grid.reportGeneration(
+      generationFixture({
+        blocks: [],
+        violations: [BOUNDS_DROPPED],
+        residual: [BOUNDS_DROPPED],
+      }),
+    );
+    const banner = grid.getSnapshot().violationBanner ?? "";
+    expect(banner.toLowerCase()).toContain("no blocks survived the schedule window");
+    // The residual count is still surfaced next to the zero-block headline.
+    expect(banner).toContain("1 issue(s) could not be auto-fixed");
+  });
+
+  it("a reloaded zero-block draft is never rendered as an empty-but-healthy week", async () => {
+    const deps = mockDeps({
+      routineId: "routine-1",
+      version: 4,
+      status: "draft",
+      blocks: [],
+    } satisfies LatestRoutinePayload);
+    const grid = createRoutineGridController(deps);
+    await grid.load();
+    const snapshot = grid.getSnapshot();
+    expect(snapshot.status).toBe("ready");
+    expect((snapshot.violationBanner ?? "").toLowerCase()).toContain(
+      "no blocks survived the schedule window",
+    );
+  });
+
+  it("a needs_questions answer writes nothing and keeps the last warning", async () => {
+    const grid = createRoutineGridController(mockDeps());
+    await grid.load();
+    grid.reportGeneration(
+      generationFixture({
+        violations: [BOUNDS_CLAMPED],
+        residual: [BOUNDS_CLAMPED],
+      }),
+    );
+    grid.reportGeneration({
+      routineId: null,
+      version: null,
+      status: "needs_questions",
+      questions: ["When do you wake up?"],
+      violations: [],
+      iterations: 0,
+      residual: [],
+    });
+    expect(grid.getSnapshot().violationBanner).toContain(
+      "1 issue(s) could not be auto-fixed",
+    );
   });
 });

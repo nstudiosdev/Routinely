@@ -10,6 +10,16 @@
 // `needs_questions` → QuestionsPanel, 429/5xx → inline banner (Review
 // Focus #3). `refresh()` re-runs the load — Task 6 calls it after chat
 // `changes`.
+//
+// Task 23: generation is never presented as clean when it is not. A
+// generate/regenerate response carries `violations`/`residual` — what the
+// bounded fixer could NOT repair (Task 22 clamps/drops out-of-bounds blocks
+// server-side) — and the controller keeps them in a persistent amber warning
+// above the grid until the next generation attempt or a manual `refresh()`.
+// Residual entries may name a block that was DROPPED before persistence, so
+// block ids in a residual are DISPLAY ONLY (never looked up), and a draft
+// whose every block was dropped is reported as such instead of appearing as an
+// empty-but-healthy week.
 
 "use client";
 
@@ -17,6 +27,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   getLatestRoutine as defaultGetLatest,
   patchBlock as defaultPatchBlock,
+  type GenerateRoutineResult,
   type LatestRoutine,
   type PatchBlockBody,
 } from "../../lib/api-routine.ts";
@@ -45,6 +56,17 @@ export type LatestRoutinePayload = LatestRoutine;
 
 export type GridStatus = "loading" | "ready" | "empty" | "questions" | "error";
 
+/**
+ * One residual violation from a generate/regenerate response. `blockId` is
+ * display metadata only: a dropped block was never persisted, so the id may
+ * dangle (Task 22 review carry-forward) and must never be used for lookups.
+ */
+export interface GenerationViolation {
+  rule: string | null;
+  blockId: string | null;
+  message: string;
+}
+
 export interface RoutineGridSnapshot {
   status: GridStatus;
   routineId: string | null;
@@ -55,6 +77,14 @@ export interface RoutineGridSnapshot {
   /** Inline error text — the grid never renders blank or spinner-forever. */
   banner: string | null;
   bannerStatus: number | null;
+  /** What the last generation could not auto-fix (Task 23). */
+  violations: GenerationViolation[];
+  /**
+   * Persistent amber warning derived from `violations` (and zero-block
+   * drafts). Separate from `banner` — it is not an error and never blocks
+   * interaction; it survives the automatic refetch that follows a generation.
+   */
+  violationBanner: string | null;
 }
 
 export interface RoutineGridDeps {
@@ -76,7 +106,12 @@ export const INITIAL_SNAPSHOT: RoutineGridSnapshot = {
   questions: [],
   banner: null,
   bannerStatus: null,
+  violations: [],
+  violationBanner: null,
 };
+
+/** Zero-block headline — an empty draft is a degradation, never a clean week. */
+export const NO_BLOCKS_SURVIVED = "No blocks survived the schedule window";
 
 function statusOf(error: unknown): number | null {
   return error instanceof ApiError ? error.status : null;
@@ -92,6 +127,59 @@ function bannerFor(error: unknown, fallback: string): string {
   }
   if (error instanceof Error && error.message.length > 0) return error.message;
   return fallback;
+}
+
+/**
+ * Defensive residual normalizer: the worker emits `{ rule, blockId, message }`
+ * objects, but a plain string (or a partial record) must not crash the grid.
+ */
+function normalizeViolations(raw: unknown): GenerationViolation[] {
+  if (!Array.isArray(raw)) return [];
+  const out: GenerationViolation[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      if (entry.length > 0) {
+        out.push({ rule: null, blockId: null, message: entry });
+      }
+      continue;
+    }
+    if (entry === null || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    const message = typeof record["message"] === "string" ? record["message"] : "";
+    if (message.length === 0) continue;
+    out.push({
+      rule: typeof record["rule"] === "string" ? record["rule"] : null,
+      blockId: typeof record["blockId"] === "string" ? record["blockId"] : null,
+      message,
+    });
+  }
+  return out;
+}
+
+function violationBannerText(
+  violations: GenerationViolation[],
+  zeroBlocks: boolean,
+): string | null {
+  if (violations.length === 0) {
+    return zeroBlocks
+      ? `${NO_BLOCKS_SURVIVED} — this draft has no blocks. Regenerate or widen the window.`
+      : null;
+  }
+  const headline = `${violations.length} issue(s) could not be auto-fixed: ${violations[0].message}`;
+  const more = violations.length > 1 ? "…" : "";
+  return zeroBlocks ? `${NO_BLOCKS_SURVIVED} — ${headline}${more}` : `${headline}${more}`;
+}
+
+function withViolationWarning(
+  base: RoutineGridSnapshot,
+  violations: GenerationViolation[],
+  zeroBlocks: boolean,
+): RoutineGridSnapshot {
+  return {
+    ...base,
+    violations,
+    violationBanner: violationBannerText(violations, zeroBlocks),
+  };
 }
 
 function normalizeQuestions(
@@ -112,8 +200,18 @@ function normalizeQuestions(
 export interface RoutineGridController {
   getSnapshot: () => RoutineGridSnapshot;
   load: () => Promise<void>;
-  /** Re-runs the load — Task 6 calls this after chat `changes`. */
+  /**
+   * Manual reload — Task 6 calls this after chat `changes`. A manual refresh
+   * also clears the Task 23 generation warning (it survives `load()` refetches
+   * but not an explicit reload).
+   */
   refresh: () => Promise<void>;
+  /**
+   * Records a generate/regenerate response. Clean draft → clears the warning;
+   * residual violations → persistent amber banner (count + first message).
+   * `needs_questions` wrote no routine, so the previous warning stays.
+   */
+  reportGeneration: (result: GenerateRoutineResult) => void;
   moveBlock: (blockId: string, day: number, startMinutes: number) => Promise<void>;
   resizeBlock: (
     blockId: string,
@@ -138,20 +236,17 @@ export function createRoutineGridController(
     try {
       const latest = await deps.getLatestRoutine();
       if (latest.status === "none") {
+        // The routine was reset/removed — nothing is left to warn about.
         emit({
+          ...INITIAL_SNAPSHOT,
           status: "empty",
-          routineId: null,
-          version: null,
           routineStatus: "none",
-          blocks: [],
-          questions: [],
-          banner: null,
-          bannerStatus: null,
         });
         return;
       }
       if (latest.status === "needs_questions") {
         emit({
+          ...snapshot,
           status: "questions",
           routineId: latest.routineId,
           version: latest.version,
@@ -163,18 +258,28 @@ export function createRoutineGridController(
         });
         return;
       }
-      emit({
-        status: "ready",
-        routineId: latest.routineId,
-        version: latest.version,
-        routineStatus: latest.status,
-        blocks: latest.blocks,
-        questions: [],
-        banner: null,
-        bannerStatus: null,
-      });
+      // A draft that persisted with ZERO blocks is a fully-dropped schedule —
+      // say so, even on a fresh page load with no retained report.
+      emit(
+        withViolationWarning(
+          {
+            ...snapshot,
+            status: "ready",
+            routineId: latest.routineId,
+            version: latest.version,
+            routineStatus: latest.status,
+            blocks: latest.blocks,
+            questions: [],
+            banner: null,
+            bannerStatus: null,
+          },
+          snapshot.violations,
+          latest.status === "draft" && latest.blocks.length === 0,
+        ),
+      );
     } catch (error: unknown) {
       emit({
+        ...snapshot,
         status: "error",
         routineId: null,
         version: null,
@@ -185,6 +290,37 @@ export function createRoutineGridController(
         bannerStatus: statusOf(error),
       });
     }
+  }
+
+  /**
+   * Task 23. The generate response's `blocks` are the persisted draft (Task 22
+   * sanitized them), so they replace the grid immediately; the residual
+   * violations become the persistent warning. The ids inside a residual are
+   * NEVER resolved against `blocks` — a dropped block has no row any more.
+   */
+  function reportGeneration(result: GenerateRoutineResult): void {
+    // `needs_questions` persisted nothing: keep the last warning honest.
+    if (result.status !== "draft") return;
+    let violations = normalizeViolations(result.violations);
+    if (violations.length === 0) violations = normalizeViolations(result.residual);
+    const zeroBlocks = Array.isArray(result.blocks) && result.blocks.length === 0;
+    emit(
+      withViolationWarning(
+        {
+          ...snapshot,
+          status: "ready",
+          routineId: result.routineId ?? snapshot.routineId,
+          version: result.version ?? snapshot.version,
+          routineStatus: "draft",
+          blocks: Array.isArray(result.blocks) ? result.blocks : snapshot.blocks,
+          questions: [],
+          banner: null,
+          bannerStatus: null,
+        },
+        violations,
+        zeroBlocks,
+      ),
+    );
   }
 
   async function persistOptimistic(
@@ -286,10 +422,17 @@ export function createRoutineGridController(
     });
   }
 
+  /** Manual reload: refetch AND clear the Task 23 generation warning. */
+  async function manualRefresh(): Promise<void> {
+    emit({ ...snapshot, violations: [], violationBanner: null });
+    await load();
+  }
+
   return {
     getSnapshot: () => snapshot,
     load,
-    refresh: load,
+    refresh: manualRefresh,
+    reportGeneration,
     moveBlock,
     resizeBlock,
     showQuestions,
@@ -381,6 +524,33 @@ export default function WeekGrid(): React.ReactElement {
           style={{ margin: "0 14px 12px" }}
         >
           {snapshot.banner}
+        </div>
+      ) : null}
+      {snapshot.violationBanner ? (
+        // Task 23: persistent amber warning (existing tokens only — `.add-err`
+        // shape, `var(--accent)` text) above the grid. It never blocks
+        // interaction; a manual refresh clears it.
+        <div
+          role="status"
+          aria-live="polite"
+          className="add-err"
+          style={{
+            margin: "0 14px 12px",
+            display: "flex",
+            alignItems: "baseline",
+            gap: 12,
+            flexWrap: "wrap",
+            color: "var(--accent)",
+          }}
+        >
+          <span style={{ flex: 1, minWidth: 220 }}>{snapshot.violationBanner}</span>
+          <button
+            className="btn ghost small"
+            type="button"
+            onClick={() => void controller.refresh()}
+          >
+            Refresh
+          </button>
         </div>
       ) : null}
       {snapshot.status === "loading" ? (
