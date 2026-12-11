@@ -703,28 +703,92 @@ function canonicalJson(value: unknown): string {
 }
 
 /**
- * One model reply → what to do next. Unparseable text is treated as `final`
- * (plan Task 8): a rambling reply ends the conversation instead of looping.
+ * Extracts the first balanced JSON object from `text`, tracking strings and
+ * escapes so braces inside string values cannot end the scan early.
+ */
+function firstBalancedObject(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start === -1) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+/** Maps one parsed JSON record to an Action, or null when it is not protocol. */
+function actionFromRecord(parsed: unknown): Action | null {
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (typeof record.tool === "string") {
+    const args =
+      typeof record.args === "object" && record.args !== null && !Array.isArray(record.args)
+        ? (record.args as Record<string, unknown>)
+        : {};
+    return { kind: "tool", name: record.tool, args };
+  }
+  if (typeof record.final === "string") {
+    return { kind: "final", text: record.final };
+  }
+  return null;
+}
+
+/**
+ * One model reply → what to do next. Models wrap the protocol JSON in prose or
+ * markdown fences often enough that a whole-body parse alone leaks raw
+ * `{"tool":…}` text into the chat; so the reply is tried as (1) fenced block,
+ * (2) whole body, (3) the first balanced object inside prose. Unparseable text
+ * is treated as `final` (plan Task 8) — but protocol-LOOKING leftovers are
+ * stripped so the user never sees a tool envelope as an answer.
  */
 function parseReply(raw: string): Action {
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(raw.trim());
-  } catch {
-    parsed = null;
+  const text = raw.trim();
+  const candidates: string[] = [];
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  if (fenced !== null) candidates.push(fenced[1].trim());
+  candidates.push(text);
+  const balanced = firstBalancedObject(text);
+  if (balanced !== null) candidates.push(balanced);
+
+  for (const candidate of candidates) {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(candidate);
+    } catch {
+      continue;
+    }
+    const action = actionFromRecord(parsed);
+    if (action !== null) return action;
   }
-  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-    const record = parsed as Record<string, unknown>;
-    if (typeof record.tool === "string") {
-      const args =
-        typeof record.args === "object" && record.args !== null && !Array.isArray(record.args)
-          ? (record.args as Record<string, unknown>)
-          : {};
-      return { kind: "tool", name: record.tool, args };
-    }
-    if (typeof record.final === "string") {
-      return { kind: "final", text: record.final };
-    }
+
+  // Never echo a tool envelope to the user: strip JSON/fences and keep prose.
+  if (/^\s*[\[{]/.test(text) || /"(tool|final)"\s*:/.test(text)) {
+    const stripped = text
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/\{[\s\S]*?(?:\}|$)/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return {
+      kind: "final",
+      text:
+        stripped.length > 0
+          ? stripped
+          : "I couldn't finish that request cleanly — please rephrase it.",
+    };
   }
   return { kind: "final", text: raw };
 }

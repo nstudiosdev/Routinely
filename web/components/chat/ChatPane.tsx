@@ -94,13 +94,34 @@ const INITIAL_SNAPSHOT: ChatPaneSnapshot = {
 
 /**
  * Deltas are the model's RAW output for every round — tool-protocol JSON
- * (`{"tool":…}` / `{"final":…}`) while it is still working. Protocol-shaped
- * text is kept out of the transient bubble (it is not a reply); the
- * authoritative `done.reply` always replaces whatever was shown.
+ * (`{"tool":…}` / `{"final":…}`) while it is still working, sometimes wrapped
+ * in markdown fences or preceded by prose. Protocol-shaped text is kept out of
+ * the transient bubble (it is not a reply); the authoritative `done.reply`
+ * always replaces whatever was shown.
  */
 function isProtocolText(text: string): boolean {
   const trimmed = text.trimStart();
-  return trimmed.startsWith("{") || trimmed.startsWith("[");
+  if (trimmed.startsWith("{") || trimmed.startsWith("[") || trimmed.startsWith("```")) {
+    return true;
+  }
+  // Prose that carries the envelope later in the string is still protocol.
+  return /"(tool|final)"\s*:/.test(trimmed);
+}
+
+/**
+ * Last line of defense for the authoritative reply: if the worker still hands
+ * over a protocol-looking string (older worker, odd model output), strip the
+ * JSON/fences and keep whatever prose remains so the user never reads a tool
+ * envelope as an answer.
+ */
+function sanitizeReply(reply: string): string {
+  if (!isProtocolText(reply)) return reply;
+  const stripped = reply
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\{[\s\S]*?(?:\}|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return stripped.length > 0 ? stripped : "I couldn't finish that request cleanly — please rephrase it.";
 }
 
 /**
@@ -233,7 +254,7 @@ export function createChatController(
         const replyTurn: ChatMessage = {
           id: nextId,
           role: "assistant",
-          content: result.reply,
+          content: sanitizeReply(result.reply),
         };
         nextId += 1;
         emit({

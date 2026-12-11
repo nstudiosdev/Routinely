@@ -1298,4 +1298,40 @@ describe("POST /api/chat", () => {
     expect(note.content).toContain('"feedback":1');
     expect(note.content).toContain("</tool_result>");
   });
+
+  it("(ah) prose-wrapped tool JSON still executes and never leaks into the reply", async () => {
+    callModelMock
+      .mockResolvedValueOnce(
+        'Sure — here you go:\n```json\n' +
+          JSON.stringify({ tool: "create_task", args: { title: "Leak check", type: "hobby" } }) +
+          "\n```",
+      )
+      .mockResolvedValueOnce("All done — task created.");
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "add a hobby task called Leak check" }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(callModelMock).toHaveBeenCalledTimes(2);
+    const changes = changesOf(chat.body);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].tool).toBe("create_task");
+    expect(chat.body.reply).toBe("All done — task created.");
+  });
+
+  it("(ai) an unparseable protocol-looking reply is stripped, never shown raw", async () => {
+    callModelMock.mockResolvedValueOnce(
+      'I cannot do that {"tool": "delete_task", "args": {"id": "x"',
+    );
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "delete a task" }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(chat.body.reply).not.toContain('"tool"');
+    expect(chat.body.reply).not.toContain("{");
+    expect(chat.body.reply.length).toBeGreaterThan(0);
+  });
 });
