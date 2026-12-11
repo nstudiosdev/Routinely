@@ -11,9 +11,13 @@ import { REGISTRY } from "../src/ai/models";
 import {
   insertDocumentFact,
   insertFixedEvent,
+  insertMilestone,
+  insertMilestoneDocument,
+  insertReplanFeedback,
   insertRoutine,
   insertScheduleBlocks,
   insertTask,
+  setProfileSettings,
   type NewScheduleBlock,
   type TaskDraft,
 } from "../src/db/queries";
@@ -119,7 +123,18 @@ function parseSse(text: string): SseEvent[] {
 }
 
 /** Row count straight from D1 (the "it really happened" probe). */
-async function countRows(table: "routines" | "schedule_blocks"): Promise<number> {
+async function countRows(
+  table:
+    | "routines"
+    | "schedule_blocks"
+    | "tasks"
+    | "task_documents"
+    | "fixed_events"
+    | "milestones"
+    | "milestone_documents"
+    | "replan_feedback"
+    | "profiles",
+): Promise<number> {
   const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{
     n: number;
   }>();
@@ -205,6 +220,48 @@ async function seedTwoRoutineVersions(): Promise<{
   return { v1, v2 };
 }
 
+/**
+ * Task 25 fixture: one row in EVERY table `clear_everything` promises to wipe,
+ * so a partial wipe (or a refusal that quietly deleted something) is visible.
+ */
+async function seedEverything(): Promise<void> {
+  const task = await insertTask(env, fixtureDraft);
+  await insertDocumentFact(env, {
+    id: "doc-1",
+    taskId: task.id,
+    r2Key: "r2/doc-1",
+    filename: "syllabus.pdf",
+    summary: "Course syllabus",
+    facts: { weight: 4 },
+  });
+  const routine = await insertRoutine(env, { generatedFrom: { source: "chat-test" } });
+  await insertScheduleBlocks(env, routine.id, [
+    { id: "wipe-blk-a", taskId: task.id, day: 1, start: "09:00", end: "10:00", kind: "flexible" },
+  ]);
+  await insertReplanFeedback(env, { blockId: "wipe-blk-a", reason: "too early" });
+  await insertFixedEvent(env, {
+    title: "Commute",
+    recurRule: "FREQ=WEEKLY;BYDAY=MO",
+    startTime: "08:00",
+    durationMinutes: 90,
+    bufferBeforeMinutes: 15,
+    bufferAfterMinutes: 15,
+  });
+  const milestone = await insertMilestone(env, {
+    taskId: task.id,
+    day: "2026-12-11",
+    title: "Write the type checker",
+    dueTime: "18:00",
+    source: "chat-test",
+  });
+  await insertMilestoneDocument(env, {
+    milestoneId: milestone.id,
+    filename: "proof.png",
+    text: "screenshot text",
+  });
+  await setProfileSettings(env, "google-sub-1", { availableHoursStart: "08:00" });
+}
+
 /** Re-reads a block's row straight from D1 (the "row actually moved" probe). */
 async function readBlock(
   id: string,
@@ -230,6 +287,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM replan_feedback"),
+    env.DB.prepare("DELETE FROM milestone_documents"),
     env.DB.prepare("DELETE FROM schedule_blocks"),
     env.DB.prepare("DELETE FROM task_documents"),
     env.DB.prepare("DELETE FROM fixed_events"),
@@ -1139,5 +1197,105 @@ describe("POST /api/chat", () => {
     const rejected = messagesOf(2).at(-1)!;
     expect(rejected.content).toContain("error:");
     expect(rejected.content).toContain("recurRule");
+  });
+
+  // Task 25: clear EVERYTHING (tasks, off-times, routines, milestones, settings)
+
+  it("(af) clear_everything without confirm:true → fenced error and ZERO deletes", async () => {
+    await seedEverything();
+    expect(await countRows("tasks")).toBe(1);
+    expect(await countRows("task_documents")).toBe(1);
+    expect(await countRows("fixed_events")).toBe(1);
+    expect(await countRows("routines")).toBe(1);
+    expect(await countRows("schedule_blocks")).toBe(1);
+    expect(await countRows("milestones")).toBe(1);
+    expect(await countRows("milestone_documents")).toBe(1);
+    expect(await countRows("replan_feedback")).toBe(1);
+    expect(await countRows("profiles")).toBe(1);
+
+    // Both shapes of "no confirm" hit the gate: no args at all, and an explicit
+    // confirm:false. Neither may delete anything.
+    callModelMock
+      .mockResolvedValueOnce(JSON.stringify({ tool: "clear_everything", args: {} }))
+      .mockResolvedValueOnce(
+        JSON.stringify({ tool: "clear_everything", args: { confirm: false } }),
+      )
+      .mockResolvedValueOnce(JSON.stringify({ final: "Nothing was deleted." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "clear everything" }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(chat.body.reply).toBe("Nothing was deleted.");
+    // No change entry ⇒ the client never refetches as if data was wiped.
+    expect(changesOf(chat.body)).toEqual([]);
+    // Every seeded row survives, table by table.
+    expect(await countRows("tasks")).toBe(1);
+    expect(await countRows("task_documents")).toBe(1);
+    expect(await countRows("fixed_events")).toBe(1);
+    expect(await countRows("routines")).toBe(1);
+    expect(await countRows("schedule_blocks")).toBe(1);
+    expect(await countRows("milestones")).toBe(1);
+    expect(await countRows("milestone_documents")).toBe(1);
+    expect(await countRows("replan_feedback")).toBe(1);
+    expect(await countRows("profiles")).toBe(1);
+
+    // Each refusal is fed back to the model inside the fence.
+    const firstNote = messagesOf(1).at(-1)!;
+    expect(firstNote.content).toContain("<tool_result>");
+    expect(firstNote.content).toContain(
+      "error: clear_everything requires confirm: true — this deletes ALL tasks, off-times, routines, milestones and settings",
+    );
+    expect(firstNote.content).toContain("</tool_result>");
+    const secondNote = messagesOf(2).at(-1)!;
+    expect(secondNote.content).toContain("clear_everything requires confirm: true");
+  });
+
+  it("(ag) clear_everything {confirm: true} empties every table and reports per-table counts", async () => {
+    await seedEverything();
+
+    callModelMock
+      .mockResolvedValueOnce(
+        JSON.stringify({ tool: "clear_everything", args: { confirm: true } }),
+      )
+      .mockResolvedValueOnce(JSON.stringify({ final: "Everything is cleared." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "clear EVERYTHING, off-times and all" }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(chat.body.reply).toBe("Everything is cleared.");
+
+    // Exactly one change entry, for the wipe.
+    const changes = changesOf(chat.body);
+    expect(changes).toHaveLength(1);
+    expect(changes[0].tool).toBe("clear_everything");
+    expect(changes[0].summary).toContain("deleted everything");
+
+    // Every table the tool promises is truly empty.
+    expect(await countRows("tasks")).toBe(0);
+    expect(await countRows("task_documents")).toBe(0);
+    expect(await countRows("fixed_events")).toBe(0);
+    expect(await countRows("routines")).toBe(0);
+    expect(await countRows("schedule_blocks")).toBe(0);
+    expect(await countRows("milestones")).toBe(0);
+    expect(await countRows("milestone_documents")).toBe(0);
+    expect(await countRows("replan_feedback")).toBe(0);
+    expect(await countRows("profiles")).toBe(0);
+
+    // The fenced result carries the per-table counts the model reports back.
+    const note = messagesOf(1).at(-1)!;
+    expect(note.content).toContain("<tool_result>");
+    expect(note.content).toContain('"tasks":1');
+    expect(note.content).toContain('"offtimes":1');
+    expect(note.content).toContain('"routines":1');
+    expect(note.content).toContain('"blocks":1');
+    expect(note.content).toContain('"milestones":1');
+    expect(note.content).toContain('"milestoneDocuments":1');
+    expect(note.content).toContain('"documents":1');
+    expect(note.content).toContain('"feedback":1');
+    expect(note.content).toContain("</tool_result>");
   });
 });

@@ -11,6 +11,7 @@ import { moveBlock, resizeBlock } from "../ai/ops";
 import { REGISTRY, resolveModel } from "../ai/models";
 import { buildGenerationMessages } from "../ai/prompts";
 import {
+  clearAllUserData,
   deleteAllRoutines,
   deleteFixedEvent,
   deleteTask,
@@ -157,6 +158,20 @@ const availableHoursSchema = z.object({
   end: hhmmSchema,
 });
 
+/**
+ * Task 25: the wipe gate. `confirm` is OPTIONAL in the schema on purpose —
+ * a missing/false confirm must reach the tool's own gate and come back as the
+ * scripted fenced error ("requires confirm: true"), not as a generic zod
+ * validation message. Only the literal `true` deletes anything.
+ */
+const clearEverythingSchema = z.object({
+  confirm: z.boolean().optional(),
+});
+
+/** The exact refusal the model sees (and can read verbatim to the user). */
+const CLEAR_EVERYTHING_REFUSAL =
+  "clear_everything requires confirm: true — this deletes ALL tasks, off-times, routines, milestones and settings";
+
 function validationMessage(error: z.ZodError): string {
   return error.issues
     .map((issue) => {
@@ -288,6 +303,7 @@ const TOOL_TABLE = `Tools (args in braces; all fields required unless marked ?):
 - move_block {blockId, day, startMinutes} — day: ${DAY_HELP}; startMinutes counts from midnight on a 15-minute grid.
 - resize_block {blockId, startMinutes?, endMinutes?}
 - reset_routine {} — remove ALL routine versions and their blocks; the schedule grid goes back to its empty state. Use this whenever the user wants to remove/delete/clear the routine.
+- clear_everything {confirm: true} — DESTRUCTIVE: deletes ALL user data (tasks, off-times, routines, milestones, settings). Only when the user explicitly asks to clear/wipe/start over.
 - generate_routine {} — generate a brand-new draft routine from the user's tasks, off-times and profile. Use this for "make me a new routine" (including right after reset_routine). It may come back with questions instead of a routine.
 - regenerate_routine {} — create a new version of the latest routine (keeps the old one).
 - accept_routine {} — make the latest routine the active one.
@@ -443,6 +459,28 @@ async function runTool(
         `removed ${removed} routine version(s); the schedule grid is now empty ` +
         '— say "generate a routine" to build a fresh one';
       return ok({ removed, note }, `removed ${removed} routine version(s)`);
+    }
+    case "clear_everything": {
+      // Task 25: the user's "clear everything means clear EVERYTHING" wipe.
+      // Anything short of the literal `true` is a refusal that deletes NOTHING
+      // (the loop turns the thrown message into a fenced `error: …`).
+      const a = parseArgs(clearEverythingSchema, args);
+      if (a.confirm !== true) {
+        throw new HttpError(422, CLEAR_EVERYTHING_REFUSAL);
+      }
+      const cleared = await clearAllUserData(env);
+      return ok(
+        {
+          deleted: cleared,
+          note:
+            "all tasks, off-times, routines, milestones and settings were deleted; " +
+            "the schedule grid and task list are now empty",
+        },
+        `deleted everything (${cleared.tasks} tasks, ${cleared.offtimes} off-times, ` +
+          `${cleared.routines} routines, ${cleared.blocks} blocks, ` +
+          `${cleared.milestones} milestones, ${cleared.documents} documents, ` +
+          `${cleared.milestoneDocuments} proof docs, ${cleared.feedback} feedback)`,
+      );
     }
     case "generate_routine": {
       // The SAME entry `POST /api/routines/generate` uses (Task 16): one

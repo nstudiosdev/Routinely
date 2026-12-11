@@ -1007,3 +1007,60 @@ export async function listScheduleBlocks(
     kind: row.kind as "fixed" | "flexible",
   }));
 }
+
+// Whole-account wipe (Task 25) ------------------------------------------------
+
+/** Rows removed per table by `clearAllUserData` (the chat summary's numbers). */
+export interface ClearedDataCounts {
+  tasks: number;
+  documents: number;
+  offtimes: number;
+  routines: number;
+  blocks: number;
+  milestones: number;
+  milestoneDocuments: number;
+  feedback: number;
+}
+
+/**
+ * Deletes EVERY row the app owns for the (single-user, Phase A) account:
+ * proof documents, milestones, replan feedback, schedule blocks, routines,
+ * task documents, tasks, fixed events (off-times) and the profile settings
+ * row. The ONE deliberate whole-account wipe — exposed solely through the
+ * chat `clear_everything { confirm: true }` tool.
+ *
+ * Order is children-before-parents, so no DELETE ever trips a foreign key
+ * (milestone_documents → milestones, replan_feedback → schedule_blocks,
+ * schedule_blocks → routines/tasks, task_documents → tasks). One `DB.batch`
+ * is one D1 transaction: a failure rolls the whole wipe back instead of
+ * leaving a half-cleared account.
+ *
+ * `RETURNING` is what counts: `meta.changes` also reports FK-cascaded rows,
+ * which is not the per-table number the tool promises. Every table's rows
+ * are counted from its own statement's result, so the numbers always add up
+ * to what was actually deleted there.
+ */
+export async function clearAllUserData(env: Env): Promise<ClearedDataCounts> {
+  const results = await env.DB.batch([
+    env.DB.prepare("DELETE FROM milestone_documents RETURNING rowid"),
+    env.DB.prepare("DELETE FROM milestones RETURNING id"),
+    env.DB.prepare("DELETE FROM replan_feedback RETURNING rowid"),
+    env.DB.prepare("DELETE FROM schedule_blocks RETURNING id"),
+    env.DB.prepare("DELETE FROM routines RETURNING id"),
+    env.DB.prepare("DELETE FROM task_documents RETURNING id"),
+    env.DB.prepare("DELETE FROM tasks RETURNING id"),
+    env.DB.prepare("DELETE FROM fixed_events RETURNING id"),
+    env.DB.prepare("DELETE FROM profiles RETURNING id"),
+  ]);
+  const count = (index: number): number => results[index]?.results.length ?? 0;
+  return {
+    milestoneDocuments: count(0),
+    milestones: count(1),
+    feedback: count(2),
+    blocks: count(3),
+    routines: count(4),
+    documents: count(5),
+    tasks: count(6),
+    offtimes: count(7),
+  };
+}
