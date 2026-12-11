@@ -288,7 +288,25 @@ function sanitizeBlockBounds(blocks: NewScheduleBlock[]): {
     });
   }
 
-  return { blocks: kept, adjustments };
+  // Exact duplicates (same task/day/start/end) are never meaningful — models
+  // repeat a block and the fixer can leave them stacked. Keep the first.
+  const seen = new Set<string>();
+  const deduped: NewScheduleBlock[] = [];
+  for (const block of kept) {
+    const key = `${block.taskId}:${block.day}:${block.start}:${block.end}`;
+    if (seen.has(key)) {
+      adjustments.push({
+        rule: "overlap",
+        blockId: block.id,
+        message: `Block ${block.start}–${block.end} on day ${block.day} duplicates an earlier block; dropped`,
+      });
+      continue;
+    }
+    seen.add(key);
+    deduped.push(block);
+  }
+
+  return { blocks: deduped, adjustments };
 }
 
 interface GenerationOptions {

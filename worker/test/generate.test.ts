@@ -812,6 +812,29 @@ describe("out-of-bounds drafts are sanitized before persistence", () => {
       expect(start).toBeLessThan(end);
     }
   });
+
+  it("exact duplicate blocks are dropped with an overlap residual", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(
+      JSON.stringify({
+        blocks: [
+          { taskId, day: 1, start: "09:00", end: "11:00", kind: "flexible" },
+          // Live 2026-12-11: the model repeated one block three times.
+          { taskId, day: 1, start: "09:00", end: "11:00", kind: "flexible" },
+          { taskId, day: 1, start: "09:00", end: "11:00", kind: "flexible" },
+        ],
+      }),
+    );
+
+    const generated = await post("/api/routines/generate");
+    expect(generated.status).toBe(200);
+    expect(await storedBlocks(generated.body.routineId as string)).toEqual([
+      { start_time: "09:00", end_time: "11:00" },
+    ]);
+    const residual = generated.body.residual as Array<{ rule: string; message: string }>;
+    const dupes = residual.filter((violation) => violation.message.includes("duplicates"));
+    expect(dupes).toHaveLength(2);
+  });
 });
 
 describe("untrusted stored text", () => {

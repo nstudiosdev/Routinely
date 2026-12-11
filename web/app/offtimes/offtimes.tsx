@@ -18,8 +18,10 @@ import OfTimeList, {
 import OfTimeDialog, {
   type OfftimeDialogMode,
 } from "../../components/offtimes/OfTimeDialog.tsx";
+import { useRoutineRefresh } from "../../components/routine/RefreshProvider.tsx";
 
 export default function OffTimesPage(): React.ReactElement {
+  const { refresh } = useRoutineRefresh();
   const [offtimes, setOfftimes] = useState<Offtime[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -59,6 +61,8 @@ export default function OffTimesPage(): React.ReactElement {
           )
         : [offtime, ...previous],
     );
+    // The week grid draws these frames as bands — keep it in sync without a reload.
+    refresh();
   }
 
   async function confirmRemove(offtime: Offtime): Promise<void> {
@@ -76,6 +80,7 @@ export default function OffTimesPage(): React.ReactElement {
         previous.filter((existing) => existing.id !== offtime.id),
       ),
     );
+    refresh();
   }
 
   return (

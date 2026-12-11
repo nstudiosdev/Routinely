@@ -43,10 +43,20 @@ import {
   type Span,
 } from "../../lib/slots.ts";
 import { useRoutineRefresh } from "./RefreshProvider.tsx";
+import { daysFromRecurRule } from "../../lib/rrule.ts";
+import { listOfftimes as defaultListOfftimes } from "../../lib/api-offtimes.ts";
+import { listTasks as defaultListTasks } from "../../lib/api-tasks.ts";
 import DayColumn from "./DayColumn.tsx";
 import GenerateCTA from "./GenerateCTA.tsx";
 import QuestionsPanel from "./QuestionsPanel.tsx";
 import StatusChip from "./StatusChip.tsx";
+
+/** "HH:MM" → minutes from midnight (NaN-safe fallback to the grid start). */
+function minutesOf(hhmm: string): number {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (match === null) return 7 * 60;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
 
 export type { RoutineBlock as RoutineBlockView } from "../../lib/api-routine.ts";
 import type { RoutineBlock as RoutineBlockView } from "../../lib/api-routine.ts";
@@ -85,6 +95,10 @@ export interface RoutineGridSnapshot {
    * interaction; it survives the automatic refetch that follows a generation.
    */
   violationBanner: string | null;
+  /** Task lookup for block labels/types (title + obligation/hobby). */
+  tasks: Record<string, { title: string; type: "obligation" | "hobby" }>;
+  /** Off-time bands per day number (0 = Sunday). */
+  bands: Record<number, Array<{ id: string; title: string; start: number; end: number }>>;
 }
 
 export interface RoutineGridDeps {
@@ -94,6 +108,16 @@ export interface RoutineGridDeps {
     blockId: string,
     body: PatchBlockBody,
   ) => Promise<{ block: RoutineBlockView }>;
+  listTasks?: () => Promise<{ tasks: Array<{ id: string; title: string; type: string }> }>;
+  listOfftimes?: () => Promise<{
+    fixedEvents: Array<{
+      id: string;
+      title: string;
+      recurRule: string;
+      startTime: string;
+      durationMinutes: number;
+    }>;
+  }>;
   notify?: (snapshot: RoutineGridSnapshot) => void;
 }
 
@@ -108,6 +132,8 @@ export const INITIAL_SNAPSHOT: RoutineGridSnapshot = {
   bannerStatus: null,
   violations: [],
   violationBanner: null,
+  tasks: {},
+  bands: {},
 };
 
 /** Zero-block headline — an empty draft is a degradation, never a clean week. */
@@ -234,13 +260,39 @@ export function createRoutineGridController(
   async function load(): Promise<void> {
     emit({ ...snapshot, status: "loading", banner: null, bannerStatus: null });
     try {
-      const latest = await deps.getLatestRoutine();
+      const [latest, taskPayload, offtimePayload] = await Promise.all([
+        deps.getLatestRoutine(),
+        deps.listTasks?.() ?? Promise.resolve({ tasks: [] }),
+        deps.listOfftimes?.() ?? Promise.resolve({ fixedEvents: [] }),
+      ]);
+      const tasks: RoutineGridSnapshot["tasks"] = {};
+      for (const task of taskPayload.tasks) {
+        tasks[task.id] = {
+          title: task.title,
+          type: task.type === "obligation" ? "obligation" : "hobby",
+        };
+      }
+      const bands: RoutineGridSnapshot["bands"] = {};
+      for (const event of offtimePayload.fixedEvents) {
+        const start = minutesOf(event.startTime);
+        const end = start + event.durationMinutes;
+        for (const day of daysFromRecurRule(event.recurRule)) {
+          (bands[day] ??= []).push({
+            id: event.id,
+            title: event.title,
+            start,
+            end,
+          });
+        }
+      }
       if (latest.status === "none") {
         // The routine was reset/removed — nothing is left to warn about.
         emit({
           ...INITIAL_SNAPSHOT,
           status: "empty",
           routineStatus: "none",
+          tasks,
+          bands,
         });
         return;
       }
@@ -255,6 +307,8 @@ export function createRoutineGridController(
           questions: normalizeQuestions(latest.questions),
           banner: null,
           bannerStatus: null,
+          tasks,
+          bands,
         });
         return;
       }
@@ -272,6 +326,8 @@ export function createRoutineGridController(
             questions: [],
             banner: null,
             bannerStatus: null,
+            tasks,
+            bands,
           },
           snapshot.violations,
           latest.status === "draft" && latest.blocks.length === 0,
@@ -492,6 +548,8 @@ export default function WeekGrid(): React.ReactElement {
     createRoutineGridController({
       getLatestRoutine: defaultGetLatest,
       patchBlock: defaultPatchBlock,
+      listTasks: defaultListTasks,
+      listOfftimes: defaultListOfftimes,
       notify: (next) => setSnapshot(next),
     }),
   );
@@ -499,6 +557,16 @@ export default function WeekGrid(): React.ReactElement {
   useEffect(() => {
     void controller.load();
   }, [version, controller]);
+
+  // Returning to the tab re-reads server truth — mutations made elsewhere
+  // (chat, another tab) must not require a manual reload.
+  useEffect(() => {
+    function onVisible(): void {
+      if (document.visibilityState === "visible") void controller.load();
+    }
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [controller]);
 
   function columnDay(displayIndex: number): number {
     return WEEK_COLUMN_ORDER[displayIndex] as number;
@@ -600,6 +668,8 @@ export default function WeekGrid(): React.ReactElement {
                 day={day}
                 displayIndex={index}
                 blocks={snapshot.blocks.filter((block) => block.day === day)}
+                taskFor={(taskId) => snapshot.tasks[taskId]}
+                bands={snapshot.bands[day]}
                 draft={snapshot.routineStatus !== "active"}
                 metrics={metrics}
                 columnDay={columnDay}

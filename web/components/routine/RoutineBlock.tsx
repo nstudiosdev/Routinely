@@ -23,6 +23,8 @@ export interface BlockCallbacks {
 
 export interface RoutineBlockProps extends BlockCallbacks {
   block: RoutineBlockModel;
+  /** The task this block schedules — drives the label and obligation/hobby style. */
+  task?: { title: string; type: "obligation" | "hobby" } | null;
   displayIndex: number;
   occupants: Span[];
   draft: boolean;
@@ -60,6 +62,7 @@ const KIND_CLASS: Record<RoutineBlockModel["kind"], string> = {
 
 export default function RoutineBlock({
   block,
+  task,
   displayIndex,
   occupants,
   draft,
@@ -153,7 +156,13 @@ export default function RoutineBlock({
     }
   }
 
-  const className = `block ${KIND_CLASS[block.kind]}${draft ? " draft" : ""}${
+  const taskClass = task !== null && task !== undefined
+    ? task.type === "obligation"
+      ? "obligation"
+      : "hobby"
+    : KIND_CLASS[block.kind];
+  const label = task?.title ?? (block.kind === "fixed" ? "Fixed" : "Flexible");
+  const className = `block ${taskClass}${draft ? " draft" : ""}${
     mode === "drag" ? " dragging" : ""
   }${mode === "resize" ? " resizing" : ""}`;
 
@@ -162,7 +171,7 @@ export default function RoutineBlock({
       className={className}
       role="button"
       tabIndex={0}
-      aria-label={`${block.kind} block ${formatMinutes(shown.start)} to ${formatMinutes(shown.end)}`}
+      aria-label={`${label} block ${formatMinutes(shown.start)} to ${formatMinutes(shown.end)}`}
       data-block-id={block.id}
       data-day={shown.day}
       data-start={shown.start}
@@ -198,7 +207,7 @@ export default function RoutineBlock({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
       />
-      <div className="n">{block.kind === "fixed" ? "Fixed" : "Flexible"}</div>
+      <div className="n">{label}</div>
       <span className="t">
         {formatMinutes(shown.start)}–{formatMinutes(shown.end)}
       </span>

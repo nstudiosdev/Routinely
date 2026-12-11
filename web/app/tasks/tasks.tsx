@@ -15,8 +15,10 @@ import TaskList, { animateRemoveCard } from "../../components/tasks/TaskList.tsx
 import QuickAdd from "../../components/tasks/QuickAdd.tsx";
 import TaskDialog, { type DialogMode } from "../../components/tasks/TaskDialog.tsx";
 import ConfirmDelete from "../../components/tasks/ConfirmDelete.tsx";
+import { useRoutineRefresh } from "../../components/routine/RefreshProvider.tsx";
 
 export default function TasksPage(): React.ReactElement {
+  const { refresh } = useRoutineRefresh();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [latestDocuments, setLatestDocuments] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -83,6 +85,8 @@ export default function TasksPage(): React.ReactElement {
         ? previous.map((existing) => (existing.id === task.id ? task : existing))
         : [task, ...previous],
     );
+    // Block labels/types come from tasks — refresh the grid without a reload.
+    refresh();
     listTaskDocuments(task.id).then(
       ({ documents }) => {
         const latest = documents[documents.length - 1]?.filename;
@@ -106,6 +110,7 @@ export default function TasksPage(): React.ReactElement {
     animateRemoveCard(task.id, () =>
       setTasks((previous) => previous.filter((existing) => existing.id !== task.id)),
     );
+    refresh();
   }
 
   return (
@@ -121,7 +126,10 @@ export default function TasksPage(): React.ReactElement {
         />
       ) : null}
       <QuickAdd
-        onAdded={(task) => setTasks((previous) => [task, ...previous])}
+        onAdded={(task) => {
+          setTasks((previous) => [task, ...previous]);
+          refresh();
+        }}
       />
       <p className="note">
         Attach documents from the edit dialog (paperclip) — PDF text is

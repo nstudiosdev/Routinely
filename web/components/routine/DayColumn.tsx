@@ -7,10 +7,18 @@
 
 import type { RoutineBlock as RoutineBlockModel } from "../../lib/api-routine.ts";
 import { DAY_LABELS } from "../../lib/slots.ts";
-import RoutineBlock, { type BlockCallbacks } from "./RoutineBlock.tsx";
+import RoutineBlock, { blockPlacement, type BlockCallbacks } from "./RoutineBlock.tsx";
 import type { GridMetrics } from "./WeekGrid.tsx";
 
 export const HOURS = Array.from({ length: 17 }, (_, index) => 7 + index);
+
+/** One immovable off-time band drawn behind the day's blocks. */
+export interface OfftimeBand {
+  id: string;
+  title: string;
+  start: number;
+  end: number;
+}
 
 function todayNumber(): number {
   return new Date().getDay();
@@ -20,15 +28,25 @@ export interface DayColumnProps extends BlockCallbacks {
   day: number;
   displayIndex: number;
   blocks: RoutineBlockModel[];
+  /** Task lookup for block labels/types (title + obligation/hobby). */
+  taskFor?: (taskId: string) => { title: string; type: "obligation" | "hobby" } | undefined;
+  /** Immovable off-time bands active on this day, in minutes. */
+  bands?: OfftimeBand[];
   draft: boolean;
   metrics: GridMetrics;
   columnDay: (displayIndex: number) => number;
+}
+
+function bandTime(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
 export default function DayColumn({
   day,
   displayIndex,
   blocks,
+  taskFor,
+  bands = [],
   draft,
   metrics,
   columnDay,
@@ -46,10 +64,33 @@ export default function DayColumn({
           style={{ gridColumn: displayIndex + 2, gridRow: hour - 7 + 2 }}
         />
       ))}
+      {bands.map((band) => {
+        const placement = blockPlacement(displayIndex, band.start, band.end);
+        return (
+          <div
+            key={`band-${band.id}`}
+            className="offband"
+            data-band-id={band.id}
+            style={{
+              gridColumn: placement.gridColumn,
+              gridRow: placement.gridRow,
+              marginTop: placement.marginTop,
+              height: placement.height,
+            }}
+            title={`${band.title} ${bandTime(band.start)}–${bandTime(band.end)}`}
+          >
+            {band.title}
+            <span className="t">
+              {bandTime(band.start)}–{bandTime(band.end)}
+            </span>
+          </div>
+        );
+      })}
       {blocks.map((block) => (
         <RoutineBlock
           key={block.id}
           block={block}
+          task={block.taskId === null ? undefined : taskFor?.(block.taskId)}
           displayIndex={displayIndex}
           occupants={blocks
             .filter((other) => other.id !== block.id)
