@@ -207,6 +207,57 @@ describe("POST /api/routines/generate", () => {
     expect(residual[0].rule).toBe("overlap");
   });
 
+  // Task 24: the generate response IS the grid's source of truth (client
+  // Task 23) — its blocks must carry `start`/`end` in MINUTES from midnight,
+  // the SAME shape `GET /api/routines/latest` returns. Persistence is
+  // untouched: the stored rows stay HH:MM; only the response shape is unified.
+  it("response blocks carry MINUTES (the GET-latest shape), rows stay HH:MM", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(blocksJson(taskId)); // 09:00–11:00
+
+    const generated = await post("/api/routines/generate");
+    expect(generated.status).toBe(200);
+
+    const blocks = generated.body.blocks as Array<{
+      id: string;
+      taskId: string;
+      day: number;
+      start: unknown;
+      end: unknown;
+      kind: string;
+    }>;
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      taskId,
+      day: 1,
+      start: 540, // 09:00
+      end: 660, // 11:00
+      kind: "flexible",
+    });
+    expect(typeof blocks[0].start).toBe("number");
+    expect(typeof blocks[0].end).toBe("number");
+
+    // Persistence is untouched: the stored row is still HH:MM.
+    const stored = await env.DB.prepare(
+      "SELECT start_time, end_time FROM schedule_blocks WHERE routine_id = ?",
+    )
+      .bind(generated.body.routineId)
+      .first<{ start_time: string; end_time: string }>();
+    expect(stored).toEqual({ start_time: "09:00", end_time: "11:00" });
+
+    // GET latest renders the very same minutes for the very same block.
+    const latest = await SELF.fetch(url("/api/routines/latest"), {
+      headers: jsonHeaders(),
+    });
+    expect(latest.status).toBe(200);
+    const latestBody = (await latest.json()) as {
+      blocks: Array<Record<string, unknown>>;
+    };
+    expect(latestBody.blocks).toEqual([
+      { id: blocks[0].id, taskId, day: 1, start: 540, end: 660, kind: "flexible" },
+    ]);
+  });
+
   it("(b) mock returns { questions } → 200 needs_questions, NO routine row", async () => {
     await createTask("Learn guitar");
     callModelMock.mockResolvedValue(
@@ -361,6 +412,37 @@ describe("routine versioning endpoints", () => {
       version: 2,
       status: "draft",
     });
+  });
+
+  // Task 24: regenerate shares `performGeneration`, so its response blocks are
+  // minutes from midnight too (the client treats both responses as grid truth).
+  it("regenerate response blocks also carry MINUTES (the GET-latest shape)", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(blocksJson(taskId)); // 09:00–11:00
+
+    const first = await post("/api/routines/generate");
+    expect(first.status).toBe(200);
+    const regenerated = await post(
+      `/api/routines/${first.body.routineId as string}/regenerate`,
+    );
+    expect(regenerated.status).toBe(200);
+
+    const blocks = regenerated.body.blocks as Array<{
+      start: unknown;
+      end: unknown;
+    }>;
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ start: 540, end: 660 });
+    expect(typeof blocks[0].start).toBe("number");
+    expect(typeof blocks[0].end).toBe("number");
+
+    // The NEW version's persisted rows are still HH:MM.
+    const stored = await env.DB.prepare(
+      "SELECT start_time, end_time FROM schedule_blocks WHERE routine_id = ?",
+    )
+      .bind(regenerated.body.routineId)
+      .first<{ start_time: string; end_time: string }>();
+    expect(stored).toEqual({ start_time: "09:00", end_time: "11:00" });
   });
 
   it("regenerate with an unknown id → 404 { error }", async () => {

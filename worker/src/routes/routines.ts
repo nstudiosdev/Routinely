@@ -464,7 +464,10 @@ export async function performGeneration(
     routineId: routine.id,
     version: routine.version,
     status: "draft",
-    blocks: finalBlocks,
+    // Task 24: the client treats this response as grid truth (client Task 23),
+    // so the blocks are returned in the GET-latest shape — `start`/`end` in
+    // MINUTES. The persisted rows above stay HH:MM; only the response converts.
+    blocks: finalBlocks.map(toGeneratedBlockView),
     // `violations` keeps its Task 8 meaning (the returned routine's current
     // violations); `residual` is what the fixer could NOT repair (spec §6 —
     // surfaced, never silently accepted). After the loop both describe the
@@ -609,6 +612,23 @@ function toBlockView(row: ScheduleBlockRecord): RoutineBlockView {
     start: hhmmToMinutes(row.start),
     end: hhmmToMinutes(row.end),
     kind: row.kind,
+  };
+}
+
+/**
+ * Task 24 — ONE block shape: `performGeneration` (generate AND regenerate) maps
+ * its persisted draft blocks through the SAME minutes conversion `toBlockView`
+ * uses, so every client-facing response speaks minutes from midnight. The
+ * persisted rows stay HH:MM; this is the response shape only.
+ */
+function toGeneratedBlockView(block: NewScheduleBlock): RoutineBlockView {
+  return {
+    id: block.id,
+    taskId: block.taskId,
+    day: block.day,
+    start: hhmmToMinutes(block.start),
+    end: hhmmToMinutes(block.end),
+    kind: block.kind,
   };
 }
 

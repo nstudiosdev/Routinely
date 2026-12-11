@@ -200,15 +200,16 @@ describe("generation auto-runs the bounded validation fixer (spec §4/§6)", () 
     expect(generated.body.violations).toEqual([]);
     expect(generated.body.residual).toEqual([]);
 
-    // …and the response carries the REPAIRED blocks (b2 moved off b1).
+    // …and the response carries the REPAIRED blocks (b2 moved off b1), in the
+    // Task-24 minutes shape every client routine response now uses.
     const blocks = generated.body.blocks as Array<{
-      start: string;
-      end: string;
+      start: number;
+      end: number;
     }>;
     expect(blocks).toHaveLength(2);
     expect(blocks.map((b) => [b.start, b.end])).toEqual([
-      ["09:00", "11:00"],
-      ["12:00", "14:00"],
+      [540, 660], // 09:00–11:00
+      [720, 840], // 12:00–14:00
     ]);
 
     // Draft persisted through the SAME path as before — repaired rows stored,
