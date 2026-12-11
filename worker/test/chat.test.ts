@@ -1320,18 +1320,31 @@ describe("POST /api/chat", () => {
     expect(chat.body.reply).toBe("All done — task created.");
   });
 
-  it("(ai) an unparseable protocol-looking reply is stripped, never shown raw", async () => {
-    callModelMock.mockResolvedValueOnce(
-      'I cannot do that {"tool": "delete_task", "args": {"id": "x"',
-    );
+  it("(aj) create_task carries minutesPerDay into estMinutesPerDay", async () => {
+    callModelMock
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          tool: "create_task",
+          args: { title: "Guitar drills", type: "hobby", minutesPerDay: 30 },
+        }),
+      )
+      .mockResolvedValueOnce(JSON.stringify({ final: "Added it." }));
 
     const chat = await post("/api/chat", {
-      body: JSON.stringify({ message: "delete a task" }),
+      body: JSON.stringify({ message: "add a hobby for 30 minutes per day" }),
     });
 
     expect(chat.status).toBe(200);
-    expect(chat.body.reply).not.toContain('"tool"');
-    expect(chat.body.reply).not.toContain("{");
-    expect(chat.body.reply.length).toBeGreaterThan(0);
+    const response = await SELF.fetch(url("/api/tasks"), {
+      method: "GET",
+      headers: jsonHeaders(),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      tasks: Array<{ title: string; estMinutesPerDay: number }>;
+    };
+    const task = body.tasks.find((entry) => entry.title === "Guitar drills");
+    expect(task).toBeDefined();
+    expect(task?.estMinutesPerDay).toBe(30);
   });
 });

@@ -108,6 +108,7 @@ const createTaskSchema = z.object({
   title: z.string().min(1).max(500),
   type: taskTypeSchema,
   hoursPerWeek: z.number().min(0).optional(),
+  minutesPerDay: z.number().min(0).optional(),
 });
 
 const updateTaskSchema = z
@@ -307,7 +308,7 @@ const TOOL_TABLE = `Tools (args in braces; all fields required unless marked ?):
 - generate_routine {} — generate a brand-new draft routine from the user's tasks, off-times and profile. Use this for "make me a new routine" (including right after reset_routine). It may come back with questions instead of a routine.
 - regenerate_routine {} — create a new version of the latest routine (keeps the old one).
 - accept_routine {} — make the latest routine the active one.
-- create_task {title, type, hoursPerWeek?} — type: "obligation" | "hobby".
+- create_task {title, type, hoursPerWeek?, minutesPerDay?} — type: "obligation" | "hobby". Hobbies are usually given in minutes per day ("30 minutes per day" → minutesPerDay: 30); obligations in hours per week.
 - update_task {id, ...} — optional: title, description, type, source, estHoursPerWeek, estMinutesPerDay, deadline, acceptanceCriteria, proofType.
 - delete_task {id}
 - create_offtime {title, recurRule, startTime, durationMinutes, bufferBeforeMinutes?, bufferAfterMinutes?}
@@ -549,7 +550,7 @@ async function runTool(
         source: "manual",
         weight: null,
         estHoursPerWeek: a.hoursPerWeek ?? 0,
-        estMinutesPerDay: 0,
+        estMinutesPerDay: a.minutesPerDay ?? 0,
         deadline: null,
         acceptanceCriteria: null,
         proofType: null,

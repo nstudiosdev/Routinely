@@ -5,7 +5,13 @@
 import type { Task } from "../../lib/api-tasks.ts";
 
 export function factsFor(task: Task): string {
-  if (task.type === "hobby") return `${task.estMinutesPerDay} min/day`;
+  if (task.type === "hobby") {
+    // Hobbies are normally minutes/day, but a chat-created or legacy row may
+    // only carry hours/week — never show a misleading "0 min/day".
+    if (task.estMinutesPerDay > 0) return `${task.estMinutesPerDay} min/day`;
+    if (task.estHoursPerWeek > 0) return `${task.estHoursPerWeek} h/week`;
+    return "no time estimate yet";
+  }
   const parts = [`${task.estHoursPerWeek} h/week`];
   if (task.acceptanceCriteria) parts.push(`acceptance: ${task.acceptanceCriteria}`);
   if (task.deadline) parts.push(`due ${task.deadline}`);
