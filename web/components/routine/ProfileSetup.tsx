@@ -243,7 +243,7 @@ export default function ProfileSetup({
         ) : null}
         {saved ? (
           <p className="note" role="status">
-            Profile saved.
+            Profile saved. Regenerate the routine to apply the new windows.
           </p>
         ) : null}
 
