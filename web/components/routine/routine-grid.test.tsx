@@ -10,7 +10,9 @@ import {
   createRoutineGridController,
   type LatestRoutinePayload,
   type RoutineBlockView,
+  type RoutineGridSnapshot,
 } from "./WeekGrid.tsx";
+import { routeGenerationResult } from "./GenerateCTA.tsx";
 import type { GenerateRoutineResult } from "../../lib/api-routine.ts";
 import { createRefreshController } from "./RefreshProvider.tsx";
 
@@ -358,5 +360,116 @@ describe("routine-grid", () => {
     expect(grid.getSnapshot().violationBanner).toContain(
       "1 issue(s) could not be auto-fixed",
     );
+  });
+
+  // --- Task 23.5: the generate flows actually reach the banner ---------------
+  //
+  // GenerateCTA / QuestionsPanel are headless-untestable in this repo (no DOM
+  // renderer, no testing-library — the suite runs on a bare `vitest`), so the
+  // wiring is proven at the exact seam both components call on resolve:
+  // `routeGenerationResult(result, { onGenerated, onChanged, onQuestions })`,
+  // where `onGenerated` is precisely what WeekGrid passes —
+  // `controller.reportGeneration`. The assertions read the controller's
+  // notified snapshot, i.e. what the grid would render.
+  function wireGenerateFlow(deps: ReturnType<typeof mockDeps>) {
+    const emitted: RoutineGridSnapshot[] = [];
+    const grid = createRoutineGridController({
+      ...deps,
+      notify: (next) => emitted.push(next),
+    });
+    const onChanged = vi.fn();
+    const onQuestions = vi.fn();
+    async function route(result: GenerateRoutineResult): Promise<void> {
+      routeGenerationResult(result, {
+        onGenerated: grid.reportGeneration,
+        onChanged,
+        onQuestions,
+      });
+    }
+    return {
+      grid,
+      route,
+      onChanged,
+      onQuestions,
+      lastSnapshot: () => emitted[emitted.length - 1],
+    };
+  }
+
+  it("a generate response with violations reaches the grid banner through the CTA path", async () => {
+    const deps = mockDeps();
+    const flow = wireGenerateFlow(deps);
+    await flow.grid.load();
+    const fetchCountAfterLoad = deps.getLatestRoutine.mock.calls.length;
+
+    await flow.route(
+      generationFixture({
+        violations: [BOUNDS_CLAMPED, BOUNDS_DROPPED],
+        residual: [BOUNDS_CLAMPED, BOUNDS_DROPPED],
+      }),
+    );
+
+    const rendered = flow.lastSnapshot();
+    expect(rendered.violationBanner).toContain("2 issue(s) could not be auto-fixed");
+    expect(rendered.violationBanner).toContain(BOUNDS_CLAMPED.message);
+    expect(rendered.violations).toHaveLength(2);
+    expect(rendered.status).toBe("ready");
+    // The response's persisted blocks are the grid truth immediately.
+    expect(rendered.blocks.map((block) => block.id)).toEqual(["block-a", "block-b"]);
+    // Existing refresh contract intact — onChanged still fires exactly once,
+    // and reporting itself triggers NO extra fetch (no double-refresh).
+    expect(flow.onChanged).toHaveBeenCalledTimes(1);
+    expect(deps.getLatestRoutine.mock.calls.length).toBe(fetchCountAfterLoad);
+  });
+
+  it("a clean generate response through the CTA path shows no banner", async () => {
+    const deps = mockDeps();
+    const flow = wireGenerateFlow(deps);
+    await flow.grid.load();
+    await flow.route(
+      generationFixture({
+        violations: [BOUNDS_CLAMPED],
+        residual: [BOUNDS_CLAMPED],
+      }),
+    );
+    expect(flow.lastSnapshot().violationBanner).toBeTruthy();
+
+    await flow.route(generationFixture());
+
+    const rendered = flow.lastSnapshot();
+    expect(rendered.violationBanner).toBeNull();
+    expect(rendered.violations).toEqual([]);
+    expect(rendered.status).toBe("ready");
+    expect(flow.onChanged).toHaveBeenCalledTimes(2);
+    expect(flow.onQuestions).not.toHaveBeenCalled();
+  });
+
+  it("a needs_questions answer stays on the questions arm and keeps the last warning", async () => {
+    const deps = mockDeps();
+    const flow = wireGenerateFlow(deps);
+    await flow.grid.load();
+    await flow.route(
+      generationFixture({
+        violations: [BOUNDS_CLAMPED],
+        residual: [BOUNDS_CLAMPED],
+      }),
+    );
+
+    await flow.route({
+      routineId: null,
+      version: null,
+      status: "needs_questions",
+      questions: ["When do you wake up?"],
+      violations: [],
+      iterations: 0,
+      residual: [],
+    });
+
+    expect(flow.onQuestions).toHaveBeenCalledTimes(1);
+    expect(flow.onQuestions).toHaveBeenCalledWith(["When do you wake up?"]);
+    // Nothing was persisted, so the previous warning is still honest.
+    expect(flow.lastSnapshot().violationBanner).toContain(
+      "1 issue(s) could not be auto-fixed",
+    );
+    expect(flow.onChanged).toHaveBeenCalledTimes(1);
   });
 });

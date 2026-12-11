@@ -558,7 +558,11 @@ export default function WeekGrid(): React.ReactElement {
       ) : null}
       {snapshot.status === "empty" ? (
         <div style={{ padding: "0 14px 16px" }}>
-          <GenerateCTA onChanged={refresh} onQuestions={controller.showQuestions} />
+          <GenerateCTA
+            onChanged={refresh}
+            onQuestions={controller.showQuestions}
+            onGenerated={controller.reportGeneration}
+          />
         </div>
       ) : null}
       {snapshot.status === "questions" ? (
@@ -567,6 +571,7 @@ export default function WeekGrid(): React.ReactElement {
             questions={snapshot.questions}
             onChanged={refresh}
             onQuestions={controller.showQuestions}
+            onGenerated={controller.reportGeneration}
           />
         </div>
       ) : null}

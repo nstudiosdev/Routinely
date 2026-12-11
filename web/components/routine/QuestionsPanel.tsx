@@ -1,24 +1,29 @@
 // Questions panel: the worker needs answers before it can draft.
 // One input per question; submit feeds `{ answers }` back into generate.
+//
+// Task 23.5: the resolved response goes through the shared
+// `routeGenerationResult` seam so `onGenerated` (WeekGrid's
+// `controller.reportGeneration`) sees every generate outcome, exactly as the
+// GenerateCTA arm does.
 
 "use client";
 
 import { useState } from "react";
+import { generateRoutine } from "../../lib/api-routine.ts";
 import {
-  generateRoutine,
-  type LatestRoutine,
-} from "../../lib/api-routine.ts";
+  routeGenerationResult,
+  type GenerationHandlers,
+} from "./GenerateCTA.tsx";
 
-export interface QuestionsPanelProps {
+export interface QuestionsPanelProps extends GenerationHandlers {
   questions: string[];
-  onChanged: () => void;
-  onQuestions?: (questions: LatestRoutine["questions"]) => void;
 }
 
 export default function QuestionsPanel({
   questions,
   onChanged,
   onQuestions,
+  onGenerated,
 }: QuestionsPanelProps): React.ReactElement {
   const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ""));
   const [pending, setPending] = useState(false);
@@ -33,11 +38,7 @@ export default function QuestionsPanel({
     setError(null);
     try {
       const result = await generateRoutine({ answers });
-      if (result.status === "needs_questions") {
-        onQuestions?.(result.questions);
-      } else {
-        onChanged();
-      }
+      routeGenerationResult(result, { onGenerated, onChanged, onQuestions });
     } catch (unknown) {
       setError(unknown instanceof Error ? unknown.message : "Generate failed.");
     } finally {

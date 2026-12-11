@@ -1,19 +1,56 @@
 // Empty-state call to action: no routine row exists yet.
+//
+// Task 23.5: a resolved generate response is handed back to the grid through
+// `onGenerated` (WeekGrid passes `controller.reportGeneration`) so violations
+// the bounded fixer could not repair reach the persistent warning banner.
+// `routeGenerationResult` is the single resolve path shared with
+// QuestionsPanel — and the headless seam the wiring test drives (no DOM
+// renderer is installed, so the components themselves cannot be rendered).
 
 "use client";
 
 import { useState } from "react";
 import {
   generateRoutine,
+  type GenerateRoutineResult,
   type LatestRoutine,
 } from "../../lib/api-routine.ts";
 
-export interface GenerateCTAProps {
+export interface GenerationHandlers {
+  /** Grid hook: WeekGrid passes `controller.reportGeneration`. */
+  onGenerated?: (result: GenerateRoutineResult) => void;
+  /** Existing refetch contract (`RefreshProvider.refresh`) — fires once. */
   onChanged: () => void;
+  /** `needs_questions` arm: re-render the questions form. */
   onQuestions?: (questions: LatestRoutine["questions"]) => void;
 }
 
-export default function GenerateCTA({ onChanged, onQuestions }: GenerateCTAProps): React.ReactElement {
+/**
+ * Routes one resolved generate/regenerate response. Reporting does NOT fetch:
+ * `reportGeneration` makes the response's blocks the grid truth, so the
+ * caller's existing `onChanged` refetch stays the only reload — no double
+ * refresh. A `needs_questions` response persisted nothing, so it only
+ * re-renders the form and the controller keeps the last warning honest.
+ */
+export function routeGenerationResult(
+  result: GenerateRoutineResult,
+  handlers: GenerationHandlers,
+): void {
+  handlers.onGenerated?.(result);
+  if (result.status === "needs_questions") {
+    handlers.onQuestions?.(result.questions);
+    return;
+  }
+  handlers.onChanged();
+}
+
+export type GenerateCTAProps = GenerationHandlers;
+
+export default function GenerateCTA({
+  onChanged,
+  onQuestions,
+  onGenerated,
+}: GenerateCTAProps): React.ReactElement {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -22,11 +59,7 @@ export default function GenerateCTA({ onChanged, onQuestions }: GenerateCTAProps
     setError(null);
     try {
       const result = await generateRoutine();
-      if (result.status === "needs_questions") {
-        onQuestions?.(result.questions);
-      } else {
-        onChanged();
-      }
+      routeGenerationResult(result, { onGenerated, onChanged, onQuestions });
     } catch (unknown) {
       setError(unknown instanceof Error ? unknown.message : "Generate failed.");
     } finally {
