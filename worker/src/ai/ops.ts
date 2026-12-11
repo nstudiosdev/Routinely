@@ -22,8 +22,11 @@ export interface Placement {
 }
 
 const GRID = 15;
-const DAY_START = 7 * 60; // 07:00 — blocks never start earlier
-const DAY_END = 23 * 60; // 23:00 — [start, end) must fit entirely below this
+// The worker-side grid bounds — the window every block is clamped to. Exported
+// (Task 22) so the generation prompt and the post-fixer bound sanitizer derive
+// the same 07:00–23:00 window instead of restating the literals.
+export const DAY_START = 7 * 60; // 07:00 — blocks never start earlier
+export const DAY_END = 23 * 60; // 23:00 — [start, end) must fit entirely below this
 const MAX_DAY = 6;
 
 interface Span {

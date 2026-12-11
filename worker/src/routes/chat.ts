@@ -25,8 +25,9 @@ import {
   type Task,
   type TaskDraft,
 } from "../db/queries";
-import { DAY_OF_WEEK_LABELS } from "../validate/rules";
+import { DAY_OF_WEEK_LABELS, RRULE_WEEKDAY_CODES } from "../validate/rules";
 import { HttpError, requireAuth, type Context, type Session } from "../middleware/auth";
+import { assertRecurRule } from "./offtimes";
 import { acceptVersion, performGeneration, regenerateRoutine } from "./routines";
 
 // Chat route (plan Task 8, spec §3.1) -----------------------------------------
@@ -201,6 +202,52 @@ function dayLabel(day: number): string {
 }
 
 /**
+ * Task 22 (live 2026-12-11): the model emitted `recurRule: "MO"` — a bare day
+ * list — and the chat tools stored it unvalidated. `daysOfRecurRule("MO")`
+ * finds no BYDAY and falls back to ALL 7 days, so the off-time silently
+ * applied daily instead of Mondays.
+ */
+const BARE_DAY_LIST = new RegExp(
+  `^(?:${RRULE_WEEKDAY_CODES.join("|")})(?:\\s*,\\s*(?:${RRULE_WEEKDAY_CODES.join("|")}))*$`,
+  "i",
+);
+
+/**
+ * Normalizes the common model shapes for `recurRule` BEFORE validating:
+ *  - a bare day list ("MO", "MO,TU", "mo, tu") → `FREQ=WEEKLY;BYDAY=<days>`;
+ *  - a full RRULE passes through unchanged.
+ */
+function normalizeRecurRule(recurRule: string): string {
+  const trimmed = recurRule.trim();
+  if (!BARE_DAY_LIST.test(trimmed)) return trimmed;
+  const days = trimmed.split(",").map((day) => day.trim().toUpperCase());
+  return `FREQ=WEEKLY;BYDAY=${days.join(",")}`;
+}
+
+/**
+ * The chat tools' recurRule gate: normalize → require a readable day set →
+ * reuse the REST route's own `assertRecurRule` (never duplicated here).
+ *
+ * A rule that names no days is REJECTED: `daysOfRecurRule` would read it as
+ * "every day" — the exact silent widening this fixes. `FREQ=DAILY` is the one
+ * explicit exception: it unambiguously means every day (the REST validator
+ * accepts it too, and "walk daily at 6" is a legitimate request).
+ */
+function checkedRecurRule(recurRule: string): string {
+  const normalized = normalizeRecurRule(recurRule);
+  const namesDays =
+    /\bBYDAY=/i.test(normalized) || /\bFREQ=DAILY\b/i.test(normalized);
+  if (!namesDays) {
+    throw new HttpError(
+      422,
+      "invalid recurRule — use FREQ=WEEKLY;BYDAY=MO,TU style",
+    );
+  }
+  assertRecurRule(normalized);
+  return normalized;
+}
+
+/**
  * The ONE way this route reaches the model. Rate-limit rejections surface as
  * a clean 429 (never a retry storm), any other upstream failure as a 502.
  */
@@ -255,7 +302,7 @@ const TOOL_TABLE = `Tools (args in braces; all fields required unless marked ?):
 
 Off-time edits — follow this exactly:
 - Off-times in the context carry \`id\` values. To CHANGE an existing off-time (different days, times, duration, title), call \`update_offtime\` with its id — never create a second frame for the same commitment. Use \`create_offtime\` only for a genuinely new commitment. Use \`delete_offtime\` to remove one.
-- Day codes for recurRule: SU=Sunday, MO=Monday, TU=Tuesday, WE=Wednesday, TH=Thursday, FR=Friday, SA=Saturday — e.g. "Sunday to Tuesday" → BYDAY=SU,MO,TU.`;
+- Day codes for recurRule: SU=Sunday, MO=Monday, TU=Tuesday, WE=Wednesday, TH=Thursday, FR=Friday, SA=Saturday — e.g. "Sunday to Tuesday" → FREQ=WEEKLY;BYDAY=SU,MO,TU. Always send the full rule: FREQ=WEEKLY;BYDAY=<days>.`;
 
 /**
  * Today's date line (Task 13-C): "What is on my schedule today?" failed on
@@ -504,6 +551,9 @@ async function runTool(
     }
     case "create_offtime": {
       const a = parseArgs(createOfftimeSchema, args);
+      // Task 22: normalize bare day lists and validate through the REST route's
+      // own rule gate — an unreadable rule is fenced back as an `error: …`.
+      const recurRule = checkedRecurRule(a.recurRule);
       // Task 20 duplicate-create guard (live data: Classes & Tuition ×3,
       // Thursday Travel ×2): a "change my off-time" that the model re-reports
       // as a create must not stack another row for the same commitment. The
@@ -523,7 +573,7 @@ async function runTool(
       }
       const fixedEvent = await insertFixedEvent(env, {
         title: a.title,
-        recurRule: a.recurRule,
+        recurRule,
         startTime: a.startTime,
         durationMinutes: a.durationMinutes,
         bufferBeforeMinutes: a.bufferBeforeMinutes ?? 0,
@@ -539,6 +589,10 @@ async function runTool(
       const patch: Record<string, unknown> = {};
       for (const [field, value] of Object.entries(a)) {
         if (field !== "id" && value !== undefined) patch[field] = value;
+      }
+      // Task 22: the same normalize-then-validate gate on the update path.
+      if (typeof patch.recurRule === "string") {
+        patch.recurRule = checkedRecurRule(patch.recurRule);
       }
       const fixedEvent = await updateFixedEvent(
         env,

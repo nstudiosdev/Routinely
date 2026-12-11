@@ -19,7 +19,7 @@ import {
   type ScheduleBlockRecord,
   type Task,
 } from "../db/queries";
-import { moveBlock, resizeBlock } from "../ai/ops";
+import { DAY_END, DAY_START, moveBlock, resizeBlock } from "../ai/ops";
 import { runValidationLoop, type FixLoopResult } from "../validate/fixer";
 import {
   MAX_DAY_OF_WEEK,
@@ -195,6 +195,102 @@ async function invokeFixLoop(
 // into `ai/context.ts` in plan Task 8 — `buildGenerationContext` returns the
 // same rows in the same order, so this flow (and its tests) behave identically.
 
+/** 'HH:MM' → minutes since midnight; null when unparseable (never throws). */
+function blockMinutes(hhmm: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
+  if (match === null) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+/** Minutes since midnight → zero-padded 'HH:MM'. */
+function formatMinutes(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+const WINDOW_START_HHMM = formatMinutes(DAY_START);
+const WINDOW_END_HHMM = formatMinutes(DAY_END);
+
+/**
+ * Task 22 (live 2026-12-11): the fixer's bounded 3 rounds can fail, and an
+ * out-of-bounds draft was persisted anyway (v1 carried 04:30–06:30 and
+ * 23:00–23:30 blocks the grid cannot render). This sanitizer runs AFTER the
+ * fixer and BEFORE persistence, so every persisted block always satisfies
+ * `DAY_START <= start < end <= DAY_END`:
+ *
+ *  - an out-of-bounds block whose duration fits is CLAMPED into the window
+ *    (start pushed to DAY_START, or end pulled back to DAY_END);
+ *  - a block whose duration cannot fit the window at all is DROPPED;
+ *  - every adjustment appends a `bounds` residual entry naming the original
+ *    and final times, so the degradation is surfaced, never silent.
+ */
+function sanitizeBlockBounds(blocks: NewScheduleBlock[]): {
+  blocks: NewScheduleBlock[];
+  adjustments: Violation[];
+} {
+  const windowMinutes = DAY_END - DAY_START;
+  const kept: NewScheduleBlock[] = [];
+  const adjustments: Violation[] = [];
+
+  for (const block of blocks) {
+    const start = blockMinutes(block.start);
+    const end = blockMinutes(block.end);
+    const original = `${block.start}–${block.end}`;
+
+    // Malformed or inverted times cannot be placed on the grid at all.
+    if (start === null || end === null || end <= start) {
+      adjustments.push({
+        rule: "bounds",
+        blockId: block.id,
+        message: `Block ${original} on day ${block.day} has no valid duration; dropped`,
+      });
+      continue;
+    }
+    if (start >= DAY_START && end <= DAY_END) {
+      kept.push(block);
+      continue;
+    }
+
+    const duration = end - start;
+    if (duration > windowMinutes) {
+      adjustments.push({
+        rule: "bounds",
+        blockId: block.id,
+        message: `Block ${original} on day ${block.day} lies outside ${WINDOW_START_HHMM}–${WINDOW_END_HHMM}; dropped (${duration} min does not fit the ${windowMinutes} min window)`,
+      });
+      continue;
+    }
+
+    let clampedStart = start;
+    let clampedEnd = end;
+    if (clampedStart < DAY_START) {
+      clampedStart = DAY_START;
+      clampedEnd = DAY_START + duration;
+    }
+    if (clampedEnd > DAY_END) {
+      clampedEnd = DAY_END;
+      clampedStart = DAY_END - duration;
+    }
+    const moved = `${formatMinutes(clampedStart)}–${formatMinutes(clampedEnd)}`;
+    adjustments.push({
+      rule: "bounds",
+      blockId: block.id,
+      message: `Block ${original} on day ${block.day} lies outside ${WINDOW_START_HHMM}–${WINDOW_END_HHMM}; moved to ${moved}`,
+    });
+    kept.push({
+      ...block,
+      start: formatMinutes(clampedStart),
+      end: formatMinutes(clampedEnd),
+    });
+  }
+
+  return { blocks: kept, adjustments };
+}
+
 interface GenerationOptions {
   answers: string[];
   /** Set when regenerating from an existing routine (traceability). */
@@ -335,6 +431,16 @@ export async function performGeneration(
         kind: block.kind,
       };
     });
+  }
+
+  // Task 22: a draft that survived the fixer can still be OUT OF BOUNDS — the
+  // rule engine has no bounds rule, so the model's 04:30 blocks were "clean"
+  // and got persisted. Sanitize unconditionally (a clean draft has no bounds
+  // entries, so nothing changes) and surface every adjustment as residual.
+  const sanitized = sanitizeBlockBounds(finalBlocks);
+  finalBlocks = sanitized.blocks;
+  if (sanitized.adjustments.length > 0) {
+    residual = [...residual, ...sanitized.adjustments];
   }
 
   // Persist a DRAFT version — nothing becomes `active` without explicit Accept.

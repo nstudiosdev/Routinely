@@ -17,7 +17,7 @@ import {
   type NewScheduleBlock,
   type TaskDraft,
 } from "../src/db/queries";
-import { DAY_OF_WEEK_LABELS } from "../src/validate/rules";
+import { DAY_OF_WEEK_LABELS, daysOfRecurRule } from "../src/validate/rules";
 import type { Env } from "../src/env";
 
 // The chat route's ONE model path is mocked — never real NIM (same pattern as
@@ -999,5 +999,145 @@ describe("POST /api/chat", () => {
       title: string;
     }>();
     expect(titles.results.map((row) => row.title)).toEqual(["Classes & Tuition", "Gym"]);
+  });
+
+  // Task 22 (live 2026-12-11): the model emitted `recurRule: "MO"` (a bare day
+  // code) and the chat tools stored it UNVALIDATED — `daysOfRecurRule("MO")`
+  // finds no BYDAY, so the off-time silently applied to all 7 days. Both chat
+  // tools now normalize bare day lists and reuse the REST validator.
+  it("(ab) create_offtime normalizes a bare day code → FREQ=WEEKLY;BYDAY=MO", async () => {
+    callModelMock
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          tool: "create_offtime",
+          args: {
+            title: "Classes",
+            recurRule: "MO",
+            startTime: "16:00",
+            durationMinutes: 90,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(JSON.stringify({ final: "Added your classes." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "add classes every monday" }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(changesOf(chat.body)).toHaveLength(1);
+    const row = await env.DB.prepare(
+      "SELECT recur_rule FROM fixed_events WHERE title = ?",
+    )
+      .bind("Classes")
+      .first<{ recur_rule: string }>();
+    expect(row).toMatchObject({ recur_rule: "FREQ=WEEKLY;BYDAY=MO" });
+    // The stored rule really designates Monday only (the bug: all 7 days).
+    expect(daysOfRecurRule(row!.recur_rule)).toEqual([1]);
+  });
+
+  it("(ac) create_offtime normalizes a lowercase spaced list → FREQ=WEEKLY;BYDAY=MO,TU", async () => {
+    callModelMock
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          tool: "create_offtime",
+          args: {
+            title: "Gym",
+            recurRule: "mo, tu",
+            startTime: "06:00",
+            durationMinutes: 45,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(JSON.stringify({ final: "Added your gym time." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "gym monday and tuesday mornings" }),
+    });
+
+    expect(chat.status).toBe(200);
+    const row = await env.DB.prepare(
+      "SELECT recur_rule FROM fixed_events WHERE title = ?",
+    )
+      .bind("Gym")
+      .first<{ recur_rule: string }>();
+    expect(row).toMatchObject({ recur_rule: "FREQ=WEEKLY;BYDAY=MO,TU" });
+    expect(daysOfRecurRule(row!.recur_rule)).toEqual([1, 2]);
+  });
+
+  it("(ad) create_offtime with a garbage recurRule → fenced error, NOTHING inserted", async () => {
+    callModelMock
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          tool: "create_offtime",
+          args: {
+            title: "Yoga",
+            recurRule: "every other week",
+            startTime: "07:00",
+            durationMinutes: 60,
+          },
+        }),
+      )
+      .mockResolvedValueOnce(JSON.stringify({ final: "I could not save that." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "add yoga every other week" }),
+    });
+
+    expect(chat.status).toBe(200);
+    expect(changesOf(chat.body)).toEqual([]);
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM fixed_events").first<{
+      n: number;
+    }>();
+    expect(count!.n).toBe(0);
+    // The model gets a fenced error it can act on (nothing was written).
+    const note = messagesOf(1).at(-1)!;
+    expect(note.content).toContain("<tool_result>");
+    expect(note.content).toContain("error:");
+    expect(note.content).toContain("recurRule");
+  });
+
+  it("(ae) update_offtime normalizes the rule too, and rejects garbage without touching the row", async () => {
+    const existing = await insertFixedEvent(env, {
+      title: "Classes",
+      recurRule: "FREQ=WEEKLY;BYDAY=MO",
+      startTime: "16:00",
+      durationMinutes: 90,
+      bufferBeforeMinutes: 0,
+      bufferAfterMinutes: 0,
+    });
+    callModelMock
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          tool: "update_offtime",
+          args: { id: existing.id, recurRule: "we" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          tool: "update_offtime",
+          args: { id: existing.id, recurRule: "not a rule" },
+        }),
+      )
+      .mockResolvedValueOnce(JSON.stringify({ final: "Moved it to Wednesday." }));
+
+    const chat = await post("/api/chat", {
+      body: JSON.stringify({ message: "move my classes to Wednesday" }),
+    });
+
+    expect(chat.status).toBe(200);
+    const row = await env.DB.prepare(
+      "SELECT recur_rule FROM fixed_events WHERE id = ?",
+    )
+      .bind(existing.id)
+      .first<{ recur_rule: string }>();
+    // The `we` call normalized + applied; the garbage call changed nothing.
+    expect(row).toMatchObject({ recur_rule: "FREQ=WEEKLY;BYDAY=WE" });
+    expect(daysOfRecurRule(row!.recur_rule)).toEqual([3]);
+    // One change (the valid update); the rejected call wrote nothing.
+    expect(changesOf(chat.body)).toHaveLength(1);
+    const rejected = messagesOf(2).at(-1)!;
+    expect(rejected.content).toContain("error:");
+    expect(rejected.content).toContain("recurRule");
   });
 });

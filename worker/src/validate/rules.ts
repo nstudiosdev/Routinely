@@ -12,7 +12,13 @@ export type ViolationRule =
   | "fixed_collision"
   | "capacity"
   | "deadline"
-  | "orphan";
+  | "orphan"
+  /**
+   * Task 22: an adjustment made by the post-fixer bound sanitizer (a block
+   * outside the grid window, clamped or dropped). Emitted by the route, never
+   * by `validateRoutine` — the rule engine stays pure/deterministic.
+   */
+  | "bounds";
 
 /**
  * Day numbering — the ONE source of truth for the 0–6 convention

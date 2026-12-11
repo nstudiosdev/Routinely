@@ -581,7 +581,158 @@ describe("untrusted model output bounds", () => {
     expect(callModelMock).toHaveBeenCalledTimes(2);
     expect(await countRows("routines")).toBe(0);
   });
+});
 
+// Task 22 (live 2026-12-11): with `availableHours: null` the prompt never stated
+// a window, so the model produced 04:30–06:30 and 23:00–23:30 blocks that the
+// grid cannot render. The hard window is now ALWAYS stated — derived from the
+// shared worker grid bounds, intersected with the user's window when one exists.
+describe("hard schedule window is always stated in the prompt", () => {
+  const WINDOW_RULE = (start: string, end: string): string =>
+    `Every block MUST lie fully within ${start}–${end} — never before or after.`;
+
+  function systemPrompt(availableHours: { start: string; end: string } | null): string {
+    const messages = buildGenerationMessages({
+      tasks: [],
+      documents: [],
+      fixedEvents: [],
+      settings: {},
+      availableHours,
+      feedback: [],
+      answers: [],
+    });
+    return messages[0].content;
+  }
+
+  it("no available hours set (null) → the grid bounds 07:00–23:00 are stated", () => {
+    expect(systemPrompt(null)).toContain(WINDOW_RULE("07:00", "23:00"));
+    // The old soft wording is GONE — it never named the window.
+    expect(systemPrompt(null)).not.toContain(
+      "schedule inside the available-hours window",
+    );
+  });
+
+  it("available hours set inside the grid → that window is stated", () => {
+    expect(systemPrompt({ start: "09:00", end: "22:30" })).toContain(
+      WINDOW_RULE("09:00", "22:30"),
+    );
+  });
+
+  it("available hours wider than the grid → intersected with 07:00–23:00", () => {
+    expect(systemPrompt({ start: "06:00", end: "23:30" })).toContain(
+      WINDOW_RULE("07:00", "23:00"),
+    );
+  });
+});
+
+// Task 22: the fixer's 3 rounds can fail (live: they did) — an out-of-bounds
+// draft must NEVER be persisted as-is. Blocks are clamped into the grid window
+// when their duration fits, dropped when it does not, and every adjustment is
+// recorded as a `bounds` residual entry.
+describe("out-of-bounds drafts are sanitized before persistence", () => {
+  async function storedBlocks(
+    routineId: string,
+  ): Promise<Array<{ start_time: string; end_time: string }>> {
+    const rows = await env.DB.prepare(
+      "SELECT start_time, end_time FROM schedule_blocks WHERE routine_id = ? ORDER BY start_time",
+    )
+      .bind(routineId)
+      .all<{ start_time: string; end_time: string }>();
+    return rows.results;
+  }
+
+  it("an out-of-bounds block is clamped into the window and a bounds residual names both times", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(
+      JSON.stringify({
+        blocks: [
+          { taskId, day: 1, start: "04:30", end: "06:30", kind: "flexible" },
+        ],
+      }),
+    );
+
+    const generated = await post("/api/routines/generate");
+    expect(generated.status).toBe(200);
+
+    // Persisted block is inside the grid window…
+    expect(await storedBlocks(generated.body.routineId as string)).toEqual([
+      { start_time: "07:00", end_time: "09:00" },
+    ]);
+    // …and the adjustment is surfaced, naming the original AND final times.
+    const residual = generated.body.residual as Array<{
+      rule: string;
+      blockId: string;
+      message: string;
+    }>;
+    const bounds = residual.filter((violation) => violation.rule === "bounds");
+    expect(bounds).toHaveLength(1);
+    expect(bounds[0].message).toContain("04:30–06:30");
+    expect(bounds[0].message).toContain("07:00–09:00");
+    // The residual references the block that was persisted.
+    const stored = await env.DB.prepare(
+      "SELECT id FROM schedule_blocks WHERE routine_id = ?",
+    )
+      .bind(generated.body.routineId)
+      .all<{ id: string }>();
+    expect(stored.results.map((row) => row.id)).toContain(bounds[0].blockId);
+  });
+
+  it("a block longer than the whole window is dropped, with a bounds residual", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(
+      JSON.stringify({
+        blocks: [
+          // 1439 min > the 960 min window (07:00–23:00) — no in-window slot fits.
+          { taskId, day: 1, start: "00:00", end: "23:59", kind: "flexible" },
+        ],
+      }),
+    );
+
+    const generated = await post("/api/routines/generate");
+    expect(generated.status).toBe(200);
+    expect(generated.body.blocks).toEqual([]);
+    expect(await storedBlocks(generated.body.routineId as string)).toEqual([]);
+
+    const residual = generated.body.residual as Array<{ rule: string; message: string }>;
+    expect(residual).toHaveLength(1);
+    expect(residual[0].rule).toBe("bounds");
+    expect(residual[0].message).toContain("00:00–23:59");
+    expect(residual[0].message).toContain("dropped");
+  });
+  it("every persisted block is grid-renderable: 420 <= start < end <= 1380", async () => {
+    const taskId = await createTask("Learn guitar");
+    callModelMock.mockResolvedValue(
+      JSON.stringify({
+        blocks: [
+          { taskId, day: 1, start: "09:00", end: "11:00", kind: "flexible" },
+          // Live 2026-12-11 data: the model invented a 04:30 block when the
+          // user had set no available hours.
+          { taskId, day: 2, start: "04:30", end: "06:00", kind: "flexible" },
+        ],
+      }),
+    );
+
+    const generated = await post("/api/routines/generate");
+    expect(generated.status).toBe(200);
+
+    const rows = await env.DB.prepare(
+      "SELECT start_time, end_time FROM schedule_blocks WHERE routine_id = ?",
+    )
+      .bind(generated.body.routineId)
+      .all<{ start_time: string; end_time: string }>();
+    expect(rows.results).toHaveLength(2);
+    for (const row of rows.results) {
+      const start = Number(row.start_time.slice(0, 2)) * 60 + Number(row.start_time.slice(3, 5));
+      const end = Number(row.end_time.slice(0, 2)) * 60 + Number(row.end_time.slice(3, 5));
+      // Grid bounds: 07:00 (= 420) … 23:00 (= 1380).
+      expect(start).toBeGreaterThanOrEqual(420);
+      expect(end).toBeLessThanOrEqual(1380);
+      expect(start).toBeLessThan(end);
+    }
+  });
+});
+
+describe("untrusted stored text", () => {
   it("stored text cannot close the <context> fence (</ escaped inside the snapshot)", async () => {
     const created = await post("/api/tasks", {
       body: JSON.stringify({

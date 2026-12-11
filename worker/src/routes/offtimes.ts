@@ -94,7 +94,14 @@ function newRuleDays(recurRule: string): number[] {
   return daysOfRecurRule(recurRule);
 }
 
-function assertRecurRule(recurRule: string): void {
+/**
+ * The ONE recurRule validator. Exported (Task 22) so the chat route's
+ * `create_offtime`/`update_offtime` tools enforce the exact same rule as
+ * `POST /api/offtimes` / `PATCH /api/offtimes/:id` — no duplicated logic.
+ * Throws `HttpError(422)` when the rule names no weekday (or no BYDAY at all,
+ * which `daysOfRecurRule` would otherwise read as "every day").
+ */
+export function assertRecurRule(recurRule: string): void {
   const days = newRuleDays(recurRule);
   if (days.length < 1 || days.length > 7) {
     throw new HttpError(422, "recurRule: must name 1-7 days");
