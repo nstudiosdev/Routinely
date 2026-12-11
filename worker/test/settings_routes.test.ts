@@ -28,8 +28,24 @@ interface SettingsBody {
     availableHoursStart: string;
     availableHoursEnd: string;
     model: string;
+    age: number | null;
+    chronotype: string | null;
+    sleepStart: string;
+    sleepEnd: string;
+    peakStart: string;
+    peakEnd: string;
   };
 }
+
+/** The full GET shape for a profile with nothing stored. */
+const EMPTY_PROFILE = {
+  age: null,
+  chronotype: null,
+  sleepStart: "",
+  sleepEnd: "",
+  peakStart: "",
+  peakEnd: "",
+};
 
 async function getSettings(): Promise<{ status: number; body: SettingsBody }> {
   const response = await SELF.fetch(url("/api/settings"), {
@@ -105,6 +121,7 @@ describe("GET/PUT /api/settings", () => {
         availableHoursStart: "",
         availableHoursEnd: "",
         model: DEFAULT_MODEL_ID,
+        ...EMPTY_PROFILE,
       },
     });
   });
@@ -116,7 +133,12 @@ describe("GET/PUT /api/settings", () => {
     });
     expect(put.status).toBe(200);
     expect(put.body).toEqual({
-      settings: { availableHoursStart: "07:00", availableHoursEnd: "23:00" },
+      settings: {
+        availableHoursStart: "07:00",
+        availableHoursEnd: "23:00",
+        model: DEFAULT_MODEL_ID,
+        ...EMPTY_PROFILE,
+      },
     });
 
     const get = await getSettings();
@@ -126,6 +148,7 @@ describe("GET/PUT /api/settings", () => {
         availableHoursStart: "07:00",
         availableHoursEnd: "23:00",
         model: DEFAULT_MODEL_ID,
+        ...EMPTY_PROFILE,
       },
     });
 
@@ -159,6 +182,60 @@ describe("GET/PUT /api/settings", () => {
     expect(stored.theme).toBe("dark"); // untouched
     expect(stored.availableHoursStart).toBe("08:30");
     expect(stored.availableHoursEnd).toBe("22:00");
+  });
+
+  it("roundtrips the chronotype profile and keeps it on an hours-only PUT", async () => {
+    const put = await putSettings({
+      availableHoursStart: "08:30",
+      availableHoursEnd: "23:00",
+      age: 16,
+      chronotype: "night_owl",
+      sleepStart: "00:30",
+      sleepEnd: "09:00",
+      peakStart: "17:30",
+      peakEnd: "22:00",
+    });
+    expect(put.status).toBe(200);
+    const putBody = put.body as { settings: Record<string, unknown> };
+    expect(putBody.settings).toMatchObject({
+      age: 16,
+      chronotype: "night_owl",
+      sleepStart: "00:30",
+      sleepEnd: "09:00",
+    });
+
+    // The Account form's hours-only save must not clear the profile.
+    await putSettings({
+      availableHoursStart: "09:00",
+      availableHoursEnd: "22:00",
+    });
+    const get = await getSettings();
+    expect(get.body.settings).toMatchObject({
+      age: 16,
+      chronotype: "night_owl",
+      sleepStart: "00:30",
+      sleepEnd: "09:00",
+      availableHoursStart: "09:00",
+      availableHoursEnd: "22:00",
+    });
+  });
+
+  it("rejects an out-of-band age and an unknown chronotype with 422", async () => {
+    const badAge = await putSettings({
+      availableHoursStart: "07:00",
+      availableHoursEnd: "23:00",
+      age: 9,
+    });
+    expect(badAge.status).toBe(422);
+    expect(String(badAge.body.error)).toContain("age");
+
+    const badChronotype = await putSettings({
+      availableHoursStart: "07:00",
+      availableHoursEnd: "23:00",
+      chronotype: "morning_person",
+    });
+    expect(badChronotype.status).toBe(422);
+    expect(String(badChronotype.body.error)).toContain("chronotype");
   });
 
   it("PUT rejects a non-HH:MM value with 422 naming the field", async () => {

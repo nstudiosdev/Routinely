@@ -130,6 +130,9 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM task_documents"),
     env.DB.prepare("DELETE FROM fixed_events"),
     env.DB.prepare("DELETE FROM tasks"),
+    // Settings are per profile: clearing them keeps every test's prompt the
+    // same as a fresh account.
+    env.DB.prepare("DELETE FROM profiles"),
   ]);
   callModelMock.mockReset();
 });
@@ -261,6 +264,34 @@ describe("POST /api/routines/generate", () => {
     expect(latestBody.blocks).toEqual([
       { id: blocks[0].id, taskId, day: 1, start: 540, end: 660, kind: "flexible" },
     ]);
+  });
+
+  it("chronotype profile reaches the prompt as sleep and peak rules", async () => {
+    const taskId = await createTask("Learn guitar");
+    const saved = await SELF.fetch(url("/api/settings"), {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({
+        availableHoursStart: "08:30",
+        availableHoursEnd: "23:00",
+        age: 16,
+        chronotype: "night_owl",
+        sleepStart: "00:30",
+        sleepEnd: "09:00",
+        peakStart: "17:30",
+        peakEnd: "22:00",
+      }),
+    });
+    expect(saved.status).toBe(200);
+
+    callModelMock.mockResolvedValue(blocksJson(taskId));
+    const generated = await post("/api/routines/generate");
+    expect(generated.status).toBe(200);
+
+    const prompt = promptOf(0);
+    expect(prompt).toContain("Protected sleep window: 00:30 to 09:00");
+    expect(prompt).toContain("Peak focus window: 17:30 to 22:00");
+    expect(prompt).toContain("night owl aged 16");
   });
 
   it("(b) mock returns { questions } → 200 needs_questions, NO routine row", async () => {

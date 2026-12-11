@@ -24,6 +24,7 @@ import {
   type ChatSettings,
   type PutSettingsPatch,
 } from "../../lib/api-settings.ts";
+import ProfileSetup from "../../components/routine/ProfileSetup.tsx";
 
 export interface AccountSnapshot {
   email: string;
@@ -199,9 +200,13 @@ export default function AccountPage(): React.ReactElement {
   }, [controller, profile?.email, profile?.name]);
 
   return (
-    <div className="view" id="view-settings">
+    <div
+      className="view"
+      id="view-settings"
+      style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+    >
       <div className="panel" style={{ maxWidth: "min(480px,100%)", marginTop: "4px" }}>
-        <div className="sub" style={{ paddingTop: "12px" }}>Signed in with Google.</div>
+        <div className="sub" style={{ paddingTop: "12px" }}>Signed in.</div>
         <div className="identity" style={{ padding: "0 12px 12px" }}>
           <div
             className="avatar"
@@ -224,6 +229,7 @@ export default function AccountPage(): React.ReactElement {
           </button>
         </div>
       </div>
+      <ProfileSetup title="Rhythm" compact />
       <div className="panel" style={{ maxWidth: "min(480px,100%)" }}>
         <h3>Available hours</h3>
         <div className="sub">

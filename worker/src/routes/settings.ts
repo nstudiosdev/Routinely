@@ -36,11 +36,31 @@ export const hhmmSchema = z
  * `REGISTRY` allowlist (`resolveModel`, unknown → 422) and merged into
  * `profiles.settings`; when absent the stored preference is left untouched.
  */
+const chronotypeSchema = z.enum(["early_bird", "night_owl", "custom"]);
+
 const settingsBodySchema = z.object({
   availableHoursStart: hhmmSchema,
   availableHoursEnd: hhmmSchema,
   model: z.string().optional(),
+  // Chronotype profile (onboarding preset). Optional so the hours-only PUT the
+  // Account form sends keeps working; `null` clears a value on purpose.
+  age: z.number().int().min(13).max(120).nullable().optional(),
+  chronotype: chronotypeSchema.nullable().optional(),
+  sleepStart: hhmmSchema.nullable().optional(),
+  sleepEnd: hhmmSchema.nullable().optional(),
+  peakStart: hhmmSchema.nullable().optional(),
+  peakEnd: hhmmSchema.nullable().optional(),
 });
+
+/** Profile keys that are merged only when the body actually sent them. */
+const PROFILE_KEYS = [
+  "age",
+  "chronotype",
+  "sleepStart",
+  "sleepEnd",
+  "peakStart",
+  "peakEnd",
+] as const;
 
 function validationMessage(error: z.ZodError): string {
   return error.issues
@@ -72,6 +92,20 @@ function readEdge(settings: Record<string, unknown>, key: string): string {
   return typeof settings[key] === "string" ? (settings[key] as string) : "";
 }
 
+/** Stored age, or null when unset/malformed. */
+function readAge(settings: Record<string, unknown>): number | null {
+  const raw = settings.age;
+  return typeof raw === "number" && Number.isInteger(raw) ? raw : null;
+}
+
+/** Stored chronotype, or null when unset/unknown. */
+function readChronotype(settings: Record<string, unknown>): string | null {
+  const raw = settings.chronotype;
+  return typeof raw === "string" && chronotypeSchema.safeParse(raw).success
+    ? raw
+    : null;
+}
+
 /**
  * The stored model preference: a non-string reads as unset (→ default), and a
  * value the allowlist no longer holds also falls back to the default so GET
@@ -86,17 +120,26 @@ function readModel(settings: Record<string, unknown>): string {
   }
 }
 
+/** The API's settings view; every GET/PUT answer is built from it. */
+function settingsView(stored: Record<string, unknown>): Record<string, unknown> {
+  return {
+    availableHoursStart: readEdge(stored, "availableHoursStart"),
+    availableHoursEnd: readEdge(stored, "availableHoursEnd"),
+    model: readModel(stored),
+    age: readAge(stored),
+    chronotype: readChronotype(stored),
+    sleepStart: readEdge(stored, "sleepStart"),
+    sleepEnd: readEdge(stored, "sleepEnd"),
+    peakStart: readEdge(stored, "peakStart"),
+    peakEnd: readEdge(stored, "peakEnd"),
+  };
+}
+
 // Handlers --------------------------------------------------------------------
 
 async function getSettings(env: Env, session: Session): Promise<Response> {
   const stored = await getProfileSettings(env, session.sub);
-  return Response.json({
-    settings: {
-      availableHoursStart: readEdge(stored, "availableHoursStart"),
-      availableHoursEnd: readEdge(stored, "availableHoursEnd"),
-      model: readModel(stored),
-    },
-  });
+  return Response.json({ settings: settingsView(stored) });
 }
 
 async function putSettings(
@@ -108,20 +151,24 @@ async function putSettings(
   if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
 
   // Unknown model → 422 before anything is persisted (allowlist, spec §3.2).
-  const { model, ...hours } = parsed.data;
+  const { model, ...rest } = parsed.data;
   if (model !== undefined) resolveModel(model);
 
   // Merge, never replace: `profiles.settings` also carries future keys
   // (stated restrictions, spec §4) that this body does not know about.
-  // `model` joins the write only when the body sent it, so an hours-only PUT
-  // preserves the stored preference.
-  await setProfileSettings(env, session.sub, model === undefined ? hours : { ...hours, model });
-  return Response.json({
-    settings: {
-      availableHoursStart: parsed.data.availableHoursStart,
-      availableHoursEnd: parsed.data.availableHoursEnd,
-    },
-  });
+  // Only keys the body actually sent join the write, so an hours-only PUT
+  // preserves the stored model and profile.
+  const writes: Record<string, unknown> = {
+    availableHoursStart: rest.availableHoursStart,
+    availableHoursEnd: rest.availableHoursEnd,
+  };
+  for (const key of PROFILE_KEYS) {
+    if (rest[key] !== undefined) writes[key] = rest[key];
+  }
+  if (model !== undefined) writes.model = model;
+  await setProfileSettings(env, session.sub, writes);
+  const stored = await getProfileSettings(env, session.sub);
+  return Response.json({ settings: settingsView(stored) });
 }
 
 // Route -----------------------------------------------------------------------

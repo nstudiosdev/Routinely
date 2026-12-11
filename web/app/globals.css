@@ -350,6 +350,21 @@ html.light .theme-btn .i-moon{display:none}
 .doc-chip{display:inline-flex;align-items:center;font-family:'Geist Mono',monospace;font-size:10px;line-height:14px;color:var(--muted-fg);border:1px solid var(--border);border-radius:2px;padding:1px 5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .docs-empty{font-size:11px;line-height:16px;color:var(--muted-fg)}
 .modal-actions{display:flex;justify-content:flex-end;gap:8px}
+.choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.choice{display:flex;flex-direction:column;gap:2px;text-align:left;padding:8px 10px;background:var(--bg);border:1px solid var(--border-strong);border-radius:var(--radius);color:var(--fg);font-family:inherit}
+.choice:hover{border-color:var(--muted-fg)}
+.choice[aria-pressed="true"]{background:var(--primary-tint);border-color:var(--primary)}
+.choice b{font-size:12px;line-height:16px;font-weight:600}
+.choice[aria-pressed="true"] b{color:var(--primary)}
+.choice span{font-size:10px;line-height:14px;color:var(--muted-fg)}
+.plan{display:flex;flex-direction:column;gap:0;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);overflow:hidden}
+.plan div{display:flex;justify-content:space-between;gap:12px;padding:5px 10px;font-size:11px;line-height:16px;border-top:1px solid var(--border)}
+.plan div:first-child{border-top:0}
+.plan dt,.plan span.k{color:var(--muted-fg)}
+.plan dd,.plan span.v{font-family:'Geist Mono',monospace;font-variant-numeric:tabular-nums;color:var(--fg)}
+.setup{display:flex;flex-direction:column;gap:12px;padding:0 12px 12px}
+.choice-set{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.choice-set legend{padding:0;margin-bottom:6px;font-size:10px;line-height:14px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--muted-fg)}
 
 /* ---- responsive --------------------------------------------------------- */
 @media (max-width:1180px){
@@ -364,6 +379,7 @@ html.light .theme-btn .i-moon{display:none}
 @media (max-width:520px){
   .topbar{padding:8px 12px}
   .view{padding:8px}
+  .choices{grid-template-columns:1fr}
   .grid .dayname .free{display:none}
   .task-head{display:none}
   .task{grid-template-columns:minmax(0,1fr) auto;grid-auto-rows:auto;row-gap:2px;padding:10px 12px}

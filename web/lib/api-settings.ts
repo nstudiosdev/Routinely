@@ -19,12 +19,25 @@ export interface ChatSettings {
   availableHoursEnd: string;
   /** Registry model id; absent on old rows, defaulted server-side. */
   model?: string;
+  /** Chronotype profile (onboarding preset); null/absent = not set up yet. */
+  age?: number | null;
+  chronotype?: "early_bird" | "night_owl" | "custom" | null;
+  sleepStart?: string;
+  sleepEnd?: string;
+  peakStart?: string;
+  peakEnd?: string;
 }
 
 export interface PutSettingsPatch {
   availableHoursStart?: string;
   availableHoursEnd?: string;
   model?: string;
+  age?: number | null;
+  chronotype?: "early_bird" | "night_owl" | "custom" | null;
+  sleepStart?: string;
+  sleepEnd?: string;
+  peakStart?: string;
+  peakEnd?: string;
 }
 
 export async function getSettings(): Promise<{ settings: ChatSettings }> {
@@ -56,6 +69,23 @@ export async function putSettings(
   };
   const model = patch.model ?? current.settings.model;
   if (model !== undefined) body.model = model;
+
+  // Profile keys ride along only when the caller sent them: an hours-only save
+  // must not clear the stored chronotype, and a preset save must not clear the
+  // stored model.
+  for (const key of [
+    "age",
+    "chronotype",
+    "sleepStart",
+    "sleepEnd",
+    "peakStart",
+    "peakEnd",
+  ] as const) {
+    if (patch[key] !== undefined) {
+      (body as unknown as Record<string, unknown>)[key] = patch[key];
+    }
+  }
+
   return apiRequest<{
     settings: { availableHoursStart: string; availableHoursEnd: string };
   }>("PUT", "/settings", body);
