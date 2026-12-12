@@ -57,8 +57,25 @@ export interface GenerateRoutineInput {
   model?: string;
 }
 
+export interface ApplyWindowResult {
+  applied: boolean;
+  reason?: "no_routine";
+  moved: number;
+  kept: number;
+  unplaced: number;
+}
+
 export async function getLatestRoutine(): Promise<LatestRoutine> {
   return apiRequest<LatestRoutine>("GET", "/routines/latest");
+}
+
+/**
+ * Re-place the latest routine's blocks into the current rhythm window.
+ * Deterministic and instant: no model call. Called right after a preset save
+ * so the board never shows blocks inside the new sleep window.
+ */
+export async function applyWindow(): Promise<ApplyWindowResult> {
+  return apiRequest<ApplyWindowResult>("POST", "/routines/apply-window");
 }
 
 export async function patchBlock(

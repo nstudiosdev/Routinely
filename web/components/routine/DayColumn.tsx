@@ -6,7 +6,7 @@
 // grid-placed blocks for that day.
 
 import type { RoutineBlock as RoutineBlockModel } from "../../lib/api-routine.ts";
-import { DAY_LABELS } from "../../lib/slots.ts";
+import { DAY_END, DAY_LABELS, DAY_START } from "../../lib/slots.ts";
 import RoutineBlock, { blockPlacement, type BlockCallbacks } from "./RoutineBlock.tsx";
 import type { GridMetrics } from "./WeekGrid.tsx";
 
@@ -32,6 +32,9 @@ export interface DayColumnProps extends BlockCallbacks {
   taskFor?: (taskId: string) => { title: string; type: "obligation" | "hobby" } | undefined;
   /** Immovable off-time bands active on this day, in minutes. */
   bands?: OfftimeBand[];
+  /** The preset's schedulable window; hours outside it are shaded. */
+  windowStart?: number;
+  windowEnd?: number;
   draft: boolean;
   metrics: GridMetrics;
   columnDay: (displayIndex: number) => number;
@@ -47,6 +50,8 @@ export default function DayColumn({
   blocks,
   taskFor,
   bands = [],
+  windowStart = DAY_START,
+  windowEnd = DAY_END,
   draft,
   metrics,
   columnDay,
@@ -56,14 +61,18 @@ export default function DayColumn({
   const today = todayNumber() === day ? " today" : "";
   return (
     <>
-      {HOURS.map((hour) => (
-        <div
-          key={hour}
-          data-day-col={day}
-          className={`cell${today}${hour < 7 || hour >= 23 ? " off" : ""}`}
-          style={{ gridColumn: displayIndex + 2, gridRow: hour + 2 }}
-        />
-      ))}
+      {HOURS.map((hour) => {
+        const start = hour * 60;
+        const off = start + 60 <= windowStart || start >= windowEnd;
+        return (
+          <div
+            key={hour}
+            data-day-col={day}
+            className={`cell${today}${off ? " off" : ""}`}
+            style={{ gridColumn: displayIndex + 2, gridRow: hour + 2 }}
+          />
+        );
+      })}
       {bands.map((band) => {
         const placement = blockPlacement(displayIndex, band.start, band.end);
         return (

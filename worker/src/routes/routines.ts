@@ -9,6 +9,7 @@ import {
 } from "../ai/gateway";
 import {
   acceptRoutine,
+  getProfileSettings,
   getRoutine,
   getScheduleBlock,
   insertReplanFeedback,
@@ -19,6 +20,7 @@ import {
   type ScheduleBlockRecord,
   type Task,
 } from "../db/queries";
+import { reflowRoutine } from "../routine/reflow";
 import { DAY_END, DAY_START, moveBlock, resizeBlock } from "../ai/ops";
 import { runValidationLoop, type FixLoopResult } from "../validate/fixer";
 import {
@@ -703,6 +705,31 @@ async function getLatestRoutine(env: Env): Promise<Response> {
 }
 
 /**
+ * `POST /api/routines/apply-window` — re-place the latest routine's blocks
+ * into the user's current rhythm window. No model call: this is the
+ * deterministic counterpart to a preset save, so changing wake/sleep hours
+ * immediately moves offending blocks instead of leaving them inside sleep.
+ * No routine yet → `200 { applied: false, reason: 'no_routine' }`.
+ */
+async function applyWindow(env: Env, session: Session): Promise<Response> {
+  const row = await env.DB.prepare(
+    "SELECT id FROM routines ORDER BY version DESC LIMIT 1",
+  ).first<{ id: string }>();
+  if (row === null) {
+    return Response.json({
+      applied: false,
+      reason: "no_routine",
+      moved: 0,
+      kept: 0,
+      unplaced: 0,
+    });
+  }
+  const settings = await getProfileSettings(env, session.sub);
+  const result = await reflowRoutine(env, row.id, settings);
+  return Response.json(result);
+}
+
+/**
  * `PATCH /api/routines/:id/blocks/:blockId` — persists one human grid edit.
  * A body carrying `day` is a MOVE (`{ day, startMinutes }`); without `day`,
  * a RESIZE (`{ startMinutes?, endMinutes? }`, at least one). Anything else →
@@ -747,6 +774,7 @@ async function patchBlock(
 export const ROUTINES_PATH = /^\/api\/routines(\/|$)/;
 
 const GENERATE_PATH = /^\/api\/routines\/generate$/;
+const APPLY_WINDOW_PATH = /^\/api\/routines\/apply-window$/;
 const LATEST_PATH = /^\/api\/routines\/latest$/;
 const BLOCK_PATCH_PATH = /^\/api\/routines\/([^/]+)\/blocks\/([^/]+)$/;
 const REGENERATE_PATH = /^\/api\/routines\/([^/]+)\/regenerate$/;
@@ -804,6 +832,7 @@ export async function handleRoutines(request: Request, env: Env): Promise<Respon
   }
   if (request.method === "POST") {
     if (GENERATE_PATH.test(pathname)) return generateRoutine(request, env, session);
+    if (APPLY_WINDOW_PATH.test(pathname)) return applyWindow(env, session);
 
     const regenerateId = REGENERATE_PATH.exec(pathname)?.[1];
     if (regenerateId !== undefined) {

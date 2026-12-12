@@ -48,6 +48,7 @@ import { useRoutineRefresh } from "./RefreshProvider.tsx";
 import { daysFromRecurRule } from "../../lib/rrule.ts";
 import { listOfftimes as defaultListOfftimes } from "../../lib/api-offtimes.ts";
 import { listTasks as defaultListTasks } from "../../lib/api-tasks.ts";
+import { getSettings as defaultGetSettings } from "../../lib/api-settings.ts";
 import DayColumn from "./DayColumn.tsx";
 import GenerateCTA from "./GenerateCTA.tsx";
 import QuestionsPanel from "./QuestionsPanel.tsx";
@@ -58,6 +59,38 @@ function minutesOf(hhmm: string): number {
   const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
   if (match === null) return 7 * 60;
   return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/**
+ * The preset's available-hours window, clamped to the grid. Unset or invalid
+ * edges fall back to the full 07:00-23:00 grid, exactly like the worker.
+ */
+function gridWindow(
+  settings: { availableHoursStart: string; availableHoursEnd: string } | undefined,
+): { start: number; end: number } {
+  if (settings === undefined) return { start: DAY_START, end: DAY_END };
+  const parse = (value: string): number | null => {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+    return match === null ? null : Number(match[1]) * 60 + Number(match[2]);
+  };
+  const rawStart = parse(settings.availableHoursStart);
+  const rawEnd = parse(settings.availableHoursEnd);
+  const start = rawStart !== null ? Math.max(DAY_START, rawStart) : DAY_START;
+  const end = rawEnd !== null ? Math.min(DAY_END, rawEnd) : DAY_END;
+  return end - start >= GRID_MINUTES
+    ? { start, end }
+    : { start: DAY_START, end: DAY_END };
+}
+
+/** True when a whole hour row sits outside the schedulable window. */
+function hourIsOff(hour: number, window: { start: number; end: number }): boolean {
+  const start = hour * 60;
+  return start + 60 <= window.start || start >= window.end;
+}
+
+/** Minutes → zero-padded HH:MM (grid footer). */
+function hhmm(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
 export type { RoutineBlock as RoutineBlockView } from "../../lib/api-routine.ts";
@@ -101,6 +134,8 @@ export interface RoutineGridSnapshot {
   tasks: Record<string, { title: string; type: "obligation" | "hobby" }>;
   /** Off-time bands per day number (0 = Sunday). */
   bands: Record<number, Array<{ id: string; title: string; start: number; end: number }>>;
+  /** The preset's schedulable window, clamped to the grid. */
+  window: { start: number; end: number };
 }
 
 export interface RoutineGridDeps {
@@ -120,6 +155,9 @@ export interface RoutineGridDeps {
       durationMinutes: number;
     }>;
   }>;
+  getSettings?: () => Promise<{
+    settings: { availableHoursStart: string; availableHoursEnd: string };
+  }>;
   notify?: (snapshot: RoutineGridSnapshot) => void;
 }
 
@@ -136,6 +174,7 @@ export const INITIAL_SNAPSHOT: RoutineGridSnapshot = {
   violationBanner: null,
   tasks: {},
   bands: {},
+  window: { start: DAY_START, end: DAY_END },
 };
 
 /** Zero-block headline — an empty draft is a degradation, never a clean week. */
@@ -262,11 +301,15 @@ export function createRoutineGridController(
   async function load(): Promise<void> {
     emit({ ...snapshot, status: "loading", banner: null, bannerStatus: null });
     try {
-      const [latest, taskPayload, offtimePayload] = await Promise.all([
-        deps.getLatestRoutine(),
-        deps.listTasks?.() ?? Promise.resolve({ tasks: [] }),
-        deps.listOfftimes?.() ?? Promise.resolve({ fixedEvents: [] }),
-      ]);
+      const [latest, taskPayload, offtimePayload, settingsPayload] =
+        await Promise.all([
+          deps.getLatestRoutine(),
+          deps.listTasks?.() ?? Promise.resolve({ tasks: [] }),
+          deps.listOfftimes?.() ?? Promise.resolve({ fixedEvents: [] }),
+          deps.getSettings?.() ?? Promise.resolve(undefined),
+        ]);
+      const window = gridWindow(settingsPayload?.settings);
+      const base = { ...snapshot, window };
       const tasks: RoutineGridSnapshot["tasks"] = {};
       for (const task of taskPayload.tasks) {
         tasks[task.id] = {
@@ -295,12 +338,13 @@ export function createRoutineGridController(
           routineStatus: "none",
           tasks,
           bands,
+          window,
         });
         return;
       }
       if (latest.status === "needs_questions") {
         emit({
-          ...snapshot,
+          ...base,
           status: "questions",
           routineId: latest.routineId,
           version: latest.version,
@@ -319,7 +363,7 @@ export function createRoutineGridController(
       emit(
         withViolationWarning(
           {
-            ...snapshot,
+            ...base,
             status: "ready",
             routineId: latest.routineId,
             version: latest.version,
@@ -557,6 +601,7 @@ export default function WeekGrid(): React.ReactElement {
       patchBlock: defaultPatchBlock,
       listTasks: defaultListTasks,
       listOfftimes: defaultListOfftimes,
+      getSettings: defaultGetSettings,
       notify: (next) => setSnapshot(next),
     }),
   );
@@ -589,7 +634,7 @@ export default function WeekGrid(): React.ReactElement {
 
   // Per-day capacity for the column headers (window minus off-times and blocks).
   function statsFor(day: number): { free: number; ratio: number } {
-    const windowMinutes = DAY_END - DAY_START;
+    const windowMinutes = snapshot.window.end - snapshot.window.start;
     const busy =
       snapshot.blocks
         .filter((block) => block.day === day)
@@ -692,7 +737,11 @@ export default function WeekGrid(): React.ReactElement {
               );
             })}
             {HOURS.map((hour) => (
-              <div key={hour} className={`hour${hour < 7 || hour >= 23 ? " off" : ""}`} style={{ gridRow: hour + 2 }}>
+              <div
+                key={hour}
+                className={`hour${hourIsOff(hour, snapshot.window) ? " off" : ""}`}
+                style={{ gridRow: hour + 2 }}
+              >
                 {hourLabel(hour)}
               </div>
             ))}
@@ -704,6 +753,8 @@ export default function WeekGrid(): React.ReactElement {
                 blocks={snapshot.blocks.filter((block) => block.day === day)}
                 taskFor={(taskId) => snapshot.tasks[taskId]}
                 bands={snapshot.bands[day]}
+                windowStart={snapshot.window.start}
+                windowEnd={snapshot.window.end}
                 draft={snapshot.routineStatus !== "active"}
                 metrics={metrics}
                 columnDay={columnDay}
@@ -731,7 +782,9 @@ export default function WeekGrid(): React.ReactElement {
         <span className="l-draft"><i></i>Proposed</span>
         <span className="l-off"><i></i>Off-time</span>
         <span className="l-now"><i></i>Now</span>
-        <span className="mono" style={{ marginLeft: "auto" }}>07:00-23:00</span>
+        <span className="mono" style={{ marginLeft: "auto" }}>
+          {hhmm(snapshot.window.start)}-{hhmm(snapshot.window.end)}
+        </span>
       </div>
       <div className="note" style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "8px 12px" }}>
         <span>

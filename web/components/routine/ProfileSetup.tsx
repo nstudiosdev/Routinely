@@ -13,6 +13,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { getSettings, putSettings } from "../../lib/api-settings.ts";
+import { applyWindow } from "../../lib/api-routine.ts";
 import {
   CHRONOTYPE_BLURBS,
   CHRONOTYPE_LABELS,
@@ -113,7 +114,7 @@ export default function ProfileSetup({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -153,10 +154,32 @@ export default function ProfileSetup({
     if (plan === null || ageNumber === null) return;
     setSaving(true);
     setError(null);
-    setSaved(false);
+    setNotice(null);
     try {
       await putSettings(planToSettings(chronotype as Chronotype, ageNumber, plan));
-      setSaved(true);
+
+      // Apply the new window to the board immediately. This is deterministic
+      // (no model call) and keeps the board honest even when the save happens
+      // on the Account screen.
+      let message = "Profile saved.";
+      try {
+        const result = await applyWindow();
+        const changed = `${result.moved} block${result.moved === 1 ? "" : "s"}`;
+        if (!result.applied) {
+          message = "Profile saved. Generate a routine to use it.";
+        } else if (result.unplaced > 0) {
+          message = `Profile saved. Moved ${changed}; ${result.unplaced} could not fit. Regenerate the routine.`;
+        } else if (result.moved > 0) {
+          message = `Profile saved. Moved ${changed} to fit the new windows.`;
+        } else {
+          message = "Profile saved. The current routine already fits.";
+        }
+      } catch {
+        message =
+          "Profile saved, but the current routine could not be adjusted. Regenerate it.";
+      }
+
+      setNotice(message);
       onSaved?.();
     } catch (unknown) {
       setError(unknown instanceof Error ? unknown.message : "Could not save.");
@@ -199,7 +222,7 @@ export default function ProfileSetup({
             disabled={saving}
             onChange={(event) => {
               setAge(event.target.value);
-              setSaved(false);
+              setNotice(null);
             }}
           />
           {age.trim() !== "" && !ageValid ? (
@@ -219,7 +242,7 @@ export default function ProfileSetup({
                 disabled={saving}
                 onClick={() => {
                   setChronotype(option);
-                  setSaved(false);
+                  setNotice(null);
                 }}
               >
                 <b>{CHRONOTYPE_LABELS[option]}</b>
@@ -243,9 +266,9 @@ export default function ProfileSetup({
             {error}
           </p>
         ) : null}
-        {saved ? (
+        {notice !== null ? (
           <p className="note" role="status">
-            Profile saved. Regenerate the routine to apply the new windows.
+            {notice}
           </p>
         ) : null}
 
