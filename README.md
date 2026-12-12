@@ -144,11 +144,16 @@ The worker listens on `http://127.0.0.1:8787`.
 
 ### 3. Start the web client
 
-For local development without Google:
+For local development without Google, create `web/.env.development.local` with:
+
+```dotenv
+NEXT_PUBLIC_DEV_AUTH=1
+```
+
+Then start the client:
 
 ```bash
 cd web
-echo "NEXT_PUBLIC_DEV_AUTH=1" > .env.development.local
 npm run dev
 ```
 
