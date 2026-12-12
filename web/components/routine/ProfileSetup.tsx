@@ -123,7 +123,7 @@ export default function ProfileSetup({
 
   const plan = useMemo<RhythmPlan | null>(() => {
     if (chronotype === null) return null;
-    if (chronotype === "custom") return deriveCustom(sleepStart, sleepEnd);
+    if (chronotype === "custom") return deriveCustom(sleepStart, sleepEnd, ageNumber);
     return derivePreset(chronotype, ageNumber);
   }, [chronotype, sleepStart, sleepEnd, ageNumber]);
 

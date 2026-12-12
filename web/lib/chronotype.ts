@@ -264,8 +264,9 @@ export function deriveCustom(
   const peakStart = snap(wake + CUSTOM_PEAK_OFFSET);
   const peakEnd = Math.min(snap(wake + CUSTOM_PEAK_OFFSET + PEAK_LENGTH), GRID_END);
   const sleepNeed = mod1440(wake - bed) || sleepNeedMinutes(age);
+  const napStart = lifeStage(age) === "teen" ? 13 * 60 : null;
 
-  return finishPlan(wake, bed, sleepNeed, peakStart, peakEnd, null);
+  return finishPlan(wake, bed, sleepNeed, peakStart, peakEnd, napStart);
 }
 
 /** True when every time value is on the 15-minute grid. */

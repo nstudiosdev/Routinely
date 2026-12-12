@@ -140,6 +140,13 @@ describe("deriveCustom", () => {
     expect(formatHours(plan!.sleepNeed)).toBe("8.5 h");
   });
 
+  it("custom teens still get the early-afternoon nap slot", () => {
+    const plan = deriveCustom("23:30", "08:00", 16);
+    expect(plan).not.toBeNull();
+    expect(plan!.napStart).toBe(13 * 60);
+    expect(plan!.napEnd).toBe(13 * 60 + 20);
+  });
+
   it("rejects a malformed time or a zero-length sleep window", () => {
     expect(deriveCustom("8:00", "07:00")).toBeNull();
     expect(deriveCustom("07:00", "07:00")).toBeNull();
