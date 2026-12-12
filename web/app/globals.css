@@ -267,6 +267,7 @@ html.light .theme-btn .i-moon{display:none}
 .add-row input:focus{outline:0;border-color:var(--primary)}
 .add-err{font-size:11px;line-height:16px;color:var(--destructive);padding:6px 12px}
 .add-row input.err{border-color:var(--destructive)}
+.quick-schedule{display:flex;gap:6px;flex-wrap:wrap;padding:0 12px}
 
 /* ---- off-timings: table rows -------------------------------------------- */
 .frame{

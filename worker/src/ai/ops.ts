@@ -3,8 +3,12 @@ import { HttpError } from "../middleware/auth";
 import { daysOfRecurRule } from "../validate/rules";
 import {
   listFixedEvents,
+  listScheduleBlocks,
+  insertScheduleBlocks,
   updateScheduleBlock,
   type FixedEventRecord,
+  type NewScheduleBlock,
+  type ScheduleBlockRecord,
 } from "../db/queries";
 
 // Schedule move/resize rules (plan Task 7) ---------------------------------
@@ -272,6 +276,79 @@ export async function setBlock(
   });
   if (updated === null) throw new HttpError(404, "schedule block not found");
   return { day, startMinutes, endMinutes };
+}
+
+/**
+ * Creates one manual block (task + date/time entered by the user) in the
+ * latest routine. Exact minutes are allowed; the window, fixed events (with
+ * buffers) and existing blocks are all checked, so an occupied slot is a 422
+ * rather than a silent overlap.
+ */
+export async function createBlock(
+  env: Env,
+  routineId: string,
+  taskId: string,
+  day: number,
+  startMinutes: number,
+  endMinutes: number,
+  window: DayWindow,
+): Promise<ScheduleBlockRecord> {
+  if (!Number.isInteger(day) || day < 0 || day > MAX_DAY) {
+    throw new HttpError(422, "day must be between 0 and 6");
+  }
+  if (!Number.isInteger(startMinutes) || !Number.isInteger(endMinutes)) {
+    throw new HttpError(422, "startMinutes and endMinutes must be integers");
+  }
+  if (endMinutes <= startMinutes) {
+    throw new HttpError(422, "end must be after start");
+  }
+  if (startMinutes < window.start || endMinutes > window.end) {
+    throw new HttpError(422, "block is outside the available window");
+  }
+  const span = { start: startMinutes, end: endMinutes };
+
+  for (const event of await listFixedEvents(env)) {
+    if (!daysOfRecurRule(event.recurRule).includes(day)) continue;
+    const start = toMinutes(event.startTime);
+    if (!Number.isFinite(start) || event.durationMinutes <= 0) continue;
+    const eventSpan = {
+      start: Math.max(0, start - Math.max(0, event.bufferBeforeMinutes)),
+      end: Math.min(
+        24 * 60,
+        start + event.durationMinutes + Math.max(0, event.bufferAfterMinutes),
+      ),
+    };
+    if (overlaps(span, eventSpan)) {
+      throw new HttpError(422, "that time is already taken");
+    }
+  }
+
+  for (const sibling of await listScheduleBlocks(env, routineId)) {
+    if (sibling.day !== day) continue;
+    if (
+      overlaps(span, {
+        start: toMinutes(sibling.start),
+        end: toMinutes(sibling.end),
+      })
+    ) {
+      throw new HttpError(422, "that time is already taken");
+    }
+  }
+
+  const block: NewScheduleBlock = {
+    id: crypto.randomUUID(),
+    taskId,
+    day,
+    start: toHHMM(startMinutes),
+    end: toHHMM(endMinutes),
+    kind: "flexible",
+  };
+  await insertScheduleBlocks(env, routineId, [block]);
+  const created = (await listScheduleBlocks(env, routineId)).find(
+    (row) => row.id === block.id,
+  );
+  if (created === undefined) throw new Error("createBlock: insert failed");
+  return created;
 }
 
 /**

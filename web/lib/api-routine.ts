@@ -47,6 +47,24 @@ export interface SetBlockBody {
   endMinutes: number;
 }
 
+/** Create one block for a task at a specific weekday/time. */
+export interface CreateBlockInput {
+  taskId: string;
+  day: number;
+  startMinutes: number;
+  endMinutes: number;
+}
+
+export async function createBlock(
+  input: CreateBlockInput,
+): Promise<{ routineId: string; version: number; block: RoutineBlock }> {
+  return apiRequest<{ routineId: string; version: number; block: RoutineBlock }>(
+    "POST",
+    "/routines/blocks",
+    input,
+  );
+}
+
 /** One completed block occurrence (block row + calendar date). */
 export interface BlockSubmission {
   blockId: string;

@@ -12,6 +12,7 @@ import {
   getProfileSettings,
   getRoutine,
   getScheduleBlock,
+  getTask,
   insertReplanFeedback,
   insertRoutine,
   insertScheduleBlocks,
@@ -24,6 +25,7 @@ import {
 } from "../db/queries";
 import { reflowRoutine } from "../routine/reflow";
 import {
+  createBlock,
   moveBlock,
   resizeBlock,
   setBlock,
@@ -112,6 +114,14 @@ const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const submissionBodySchema = z.object({
   day: z.string().regex(DAY_PATTERN, "must be YYYY-MM-DD"),
   submitted: z.boolean(),
+});
+
+/** Body accepted by `POST /api/routines/blocks` (add task at a date/time). */
+const createBlockBodySchema = z.object({
+  taskId: z.string().min(1),
+  day: z.number().int().min(MIN_DAY_OF_WEEK).max(MAX_DAY_OF_WEEK),
+  startMinutes: z.number().int(),
+  endMinutes: z.number().int(),
 });
 
 function validationMessage(error: z.ZodError): string {
@@ -886,6 +896,46 @@ async function putSubmission(
   });
 }
 
+/**
+ * `POST /api/routines/blocks` `{ taskId, day, startMinutes, endMinutes }` —
+ * creates one manual block for a task at the time the user entered. When no
+ * routine exists yet, a draft version is created first so the block has a home.
+ */
+async function createBlockRoute(
+  request: Request,
+  env: Env,
+  session: Session,
+): Promise<Response> {
+  const parsed = createBlockBodySchema.safeParse(await parseBody(request));
+  if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+  if ((await getTask(env, parsed.data.taskId)) === null) {
+    throw new HttpError(404, "task not found");
+  }
+  let routine = await env.DB.prepare(
+    "SELECT id, version FROM routines ORDER BY version DESC LIMIT 1",
+  ).first<{ id: string; version: number }>();
+  if (routine === null) {
+    const created = await insertRoutine(env, {
+      generatedFrom: { source: "manual-block" },
+    });
+    routine = { id: created.id, version: created.version };
+  }
+  const window = windowFromSettings(await getProfileSettings(env, session.sub));
+  const block = await createBlock(
+    env,
+    routine.id,
+    parsed.data.taskId,
+    parsed.data.day,
+    parsed.data.startMinutes,
+    parsed.data.endMinutes,
+    window,
+  );
+  return Response.json(
+    { routineId: routine.id, version: routine.version, block: toBlockView(block) },
+    { status: 201 },
+  );
+}
+
 // Route -----------------------------------------------------------------------
 
 /** Matches `/api/routines…` so the router can hand all four endpoints over. */
@@ -894,6 +944,7 @@ export const ROUTINES_PATH = /^\/api\/routines(\/|$)/;
 const GENERATE_PATH = /^\/api\/routines\/generate$/;
 const APPLY_WINDOW_PATH = /^\/api\/routines\/apply-window$/;
 const SUBMISSIONS_PATH = /^\/api\/routines\/submissions$/;
+const BLOCK_CREATE_PATH = /^\/api\/routines\/blocks$/;
 const LATEST_PATH = /^\/api\/routines\/latest$/;
 const SUBMISSION_PUT_PATH =
   /^\/api\/routines\/([^/]+)\/blocks\/([^/]+)\/submission$/;
@@ -965,6 +1016,9 @@ export async function handleRoutines(request: Request, env: Env): Promise<Respon
     }
   }
   if (request.method === "POST") {
+    if (BLOCK_CREATE_PATH.test(pathname)) {
+      return createBlockRoute(request, env, session);
+    }
     if (GENERATE_PATH.test(pathname)) return generateRoutine(request, env, session);
     if (APPLY_WINDOW_PATH.test(pathname)) return applyWindow(env, session);
 
