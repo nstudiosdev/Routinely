@@ -40,7 +40,6 @@ import {
   GRID_MINUTES,
   DAY_START,
   DAY_END,
-  WEEK_COLUMN_ORDER,
   applyDrag,
   clampResize,
   clampToDay,
@@ -56,15 +55,18 @@ import { listTasks as defaultListTasks } from "../../lib/api-tasks.ts";
 import { getSettings as defaultGetSettings } from "../../lib/api-settings.ts";
 import {
   blockCompletion,
-  dayISO,
+  blockDate,
+  columnWeekday,
   dayOfMonth,
+  todayISO,
   weekLabel,
-  weekStartISO,
   addDaysISO,
+  weekdayOf,
 } from "../../lib/completion.ts";
 import DayColumn from "./DayColumn.tsx";
 import RoutineBlock from "./RoutineBlock.tsx";
 import BlockDialog from "./BlockDialog.tsx";
+import RolloverDialog from "./RolloverDialog.tsx";
 import GenerateCTA from "./GenerateCTA.tsx";
 import QuestionsPanel from "./QuestionsPanel.tsx";
 import StatusChip from "./StatusChip.tsx";
@@ -226,7 +228,7 @@ export const INITIAL_SNAPSHOT: RoutineGridSnapshot = {
   tasks: {},
   bands: {},
   window: { start: DAY_START, end: DAY_END },
-  weekStart: weekStartISO(),
+  weekStart: todayISO(),
   submissions: [],
 };
 
@@ -697,6 +699,9 @@ export const MIN_PER_PX = 60 / PX_PER_HOUR;
 
 const HOURS = Array.from({ length: 24 }, (_, index) => index);
 
+/** Column offsets in the rolling window: 0 = today, 6 = six days ahead. */
+const COLUMNS = [0, 1, 2, 3, 4, 5, 6] as const;
+
 /** 24-hour canvas, 12-hour labels: 12 AM, 1 AM, ... 12 PM, ... 11 PM. */
 function hourLabel(hour: number): string {
   const suffix = hour < 12 ? "AM" : "PM";
@@ -745,6 +750,21 @@ export default function WeekGrid(): React.ReactElement {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const metrics = useGridMetrics(gridRef);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [following, setFollowing] = useState(true);
+  const [, setClock] = useState(0);
+  const [rollover, setRollover] = useState<{
+    from: string;
+    to: string;
+    blocks: Array<{ id: string; start: number }>;
+  } | null>(null);
+  const [rolloverPending, setRolloverPending] = useState(false);
+  const [rolloverError, setRolloverError] = useState<string | null>(null);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const followingRef = useRef(following);
+  followingRef.current = following;
+  const rolloverRef = useRef(rollover);
+  rolloverRef.current = rollover;
   const [controller] = useState<RoutineGridController>(() =>
     createRoutineGridController({
       getLatestRoutine: defaultGetLatest,
@@ -760,29 +780,82 @@ export default function WeekGrid(): React.ReactElement {
     }),
   );
 
+  /**
+   * Midnight rollover: when the anchored day is in the past, shift the window
+   * to today and offer to move the outgoing day's unsubmitted blocks. Runs on
+   * an interval and when the tab becomes visible; only while following today.
+   */
+  function checkRollover(): void {
+    if (!followingRef.current) return;
+    if (rolloverRef.current !== null) return;
+    const current = snapshotRef.current;
+    const today = todayISO();
+    // Only roll forward; a manually pinned window is left alone.
+    if (current.weekStart >= today) return;
+    const from = current.weekStart;
+    const fromWeekday = weekdayOf(from);
+    const unfinished = current.blocks
+      .filter((block) => block.day === fromWeekday)
+      .filter(
+        (block) =>
+          !current.submissions.some(
+            (submission) =>
+              submission.blockId === block.id && submission.day === from,
+          ),
+      )
+      .map((block) => ({ id: block.id, start: block.start }));
+    void controller.setWeek(today);
+    if (unfinished.length > 0) {
+      setRollover({ from, to: today, blocks: unfinished });
+    }
+  }
+
   useEffect(() => {
-    void controller.load();
+    void controller.load().then(() => checkRollover());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, controller]);
 
   // Returning to the tab re-reads server truth — mutations made elsewhere
   // (chat, another tab) must not require a manual reload.
   useEffect(() => {
     function onVisible(): void {
-      if (document.visibilityState === "visible") void controller.load();
+      if (document.visibilityState !== "visible") return;
+      void controller.load().then(() => checkRollover());
     }
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controller]);
+
+  // Rolling window: tick the clock so the now-line moves, and roll the window
+  // forward when a day ends (with the unfinished-task prompt).
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setClock((value) => value + 1);
+      checkRollover();
+    }, 30_000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controller]);
 
   function columnDay(displayIndex: number): number {
-    return WEEK_COLUMN_ORDER[displayIndex] as number;
+    return columnWeekday(snapshot.weekStart, displayIndex);
   }
 
   function handleMove(blockId: string, day: number, startMinutes: number): void {
+    // A day that has ended is closed: no new blocks, no moves into it.
+    if (blockDate(snapshot.weekStart, day) < todayISO()) return;
     void controller.moveBlock(blockId, day, startMinutes);
   }
 
   function handleResize(blockId: string, edge: ResizeEdge, proposed: number): void {
+    const block = snapshot.blocks.find((row) => row.id === blockId);
+    if (
+      block === undefined ||
+      blockDate(snapshot.weekStart, block.day) < todayISO()
+    ) {
+      return;
+    }
     void controller.resizeBlock(blockId, edge, proposed);
   }
 
@@ -795,7 +868,9 @@ export default function WeekGrid(): React.ReactElement {
       ? undefined
       : snapshot.tasks[selectedBlock.taskId];
   const selectedDate =
-    selectedBlock === null ? null : dayISO(snapshot.weekStart, selectedBlock.day);
+    selectedBlock === null
+      ? null
+      : blockDate(snapshot.weekStart, selectedBlock.day);
   const selectedSubmitted =
     selectedBlock !== null &&
     selectedDate !== null &&
@@ -805,7 +880,30 @@ export default function WeekGrid(): React.ReactElement {
     );
 
   function shiftWeek(days: number): void {
+    setFollowing(false);
     void controller.setWeek(addDaysISO(snapshot.weekStart, days));
+  }
+
+  function goToday(): void {
+    setFollowing(true);
+    void controller.setWeek(todayISO());
+  }
+
+  async function moveRollover(): Promise<void> {
+    if (rollover === null) return;
+    setRolloverPending(true);
+    setRolloverError(null);
+    const targetWeekday = weekdayOf(rollover.to);
+    for (const item of rollover.blocks) {
+      await controller.moveBlock(item.id, targetWeekday, item.start);
+    }
+    setRolloverPending(false);
+    setRollover(null);
+  }
+
+  function declineRollover(): void {
+    setRollover(null);
+    setRolloverError(null);
   }
 
   async function handleSetBlock(
@@ -814,6 +912,9 @@ export default function WeekGrid(): React.ReactElement {
     endMinutes: number,
   ): Promise<void> {
     if (selectedBlock === null) return;
+    if (blockDate(snapshot.weekStart, day) < todayISO()) {
+      throw new Error("That day has passed. Pick today or a later day.");
+    }
     await controller.setBlock(selectedBlock.id, day, startMinutes, endMinutes);
     setSelectedBlockId(null);
   }
@@ -830,10 +931,10 @@ export default function WeekGrid(): React.ReactElement {
     return { free, ratio: Math.round(Math.min(100, (busy / windowMinutes) * 100)) };
   }
 
-  const today = new Date().getDay();
   const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
-  const isCurrentWeek = snapshot.weekStart === weekStartISO();
-  const showNow = isCurrentWeek && nowMinutes >= 0 && nowMinutes <= 24 * 60;
+  const isCurrentWindow = snapshot.weekStart === todayISO();
+  const firstWeekday = columnWeekday(snapshot.weekStart, 0);
+  const showNow = isCurrentWindow && nowMinutes >= 0 && nowMinutes <= 24 * 60;
   const weekMinutes = snapshot.blocks.reduce((sum, block) => sum + (block.end - block.start), 0);
 
   return (
@@ -856,13 +957,13 @@ export default function WeekGrid(): React.ReactElement {
         >
           →
         </button>
-        {isCurrentWeek ? null : (
+        {isCurrentWindow ? null : (
           <button
             className="btn ghost small"
             type="button"
-            onClick={() => void controller.setWeek(weekStartISO())}
+            onClick={goToday}
           >
-            This week
+            Today
           </button>
         )}
         <span className="weekbar-spacer" />
@@ -937,17 +1038,18 @@ export default function WeekGrid(): React.ReactElement {
         <div className="grid-scroll">
           <div className="grid" ref={gridRef}>
             <div className="corner" />
-            {WEEK_COLUMN_ORDER.map((day, index) => {
-              const stats = statsFor(day);
+            {COLUMNS.map((offset) => {
+              const weekday = columnWeekday(snapshot.weekStart, offset);
+              const stats = statsFor(weekday);
               return (
                 <DayColumn.Header
-                  key={day}
-                  day={day}
-                  displayIndex={index}
+                  key={offset}
+                  day={weekday}
+                  displayIndex={offset}
                   freeMinutes={stats.free}
                   busyRatio={stats.ratio}
-                  dateNumber={dayOfMonth(snapshot.weekStart, day)}
-                  isToday={isCurrentWeek && day === today}
+                  dateNumber={dayOfMonth(snapshot.weekStart, offset)}
+                  isToday={isCurrentWindow && offset === 0}
                 />
               );
             })}
@@ -960,20 +1062,18 @@ export default function WeekGrid(): React.ReactElement {
                 {hourLabel(hour)}
               </div>
             ))}
-            {WEEK_COLUMN_ORDER.map((day, index) => (
+            {COLUMNS.map((offset) => (
               <DayColumn
-                key={day}
-                day={day}
-                displayIndex={index}
-                bands={snapshot.bands[day]}
+                key={offset}
+                day={columnWeekday(snapshot.weekStart, offset)}
+                displayIndex={offset}
+                bands={snapshot.bands[columnWeekday(snapshot.weekStart, offset)]}
                 windowStart={snapshot.window.start}
                 windowEnd={snapshot.window.end}
               />
             ))}
             {snapshot.blocks.map((block) => {
-              const columnIndex = (WEEK_COLUMN_ORDER as readonly number[]).indexOf(
-                block.day,
-              );
+              const columnIndex = (block.day - firstWeekday + 7) % 7;
               return (
                 <RoutineBlock
                   key={block.id}
@@ -985,6 +1085,7 @@ export default function WeekGrid(): React.ReactElement {
                     .map((other) => ({ start: other.start, end: other.end }))}
                   windowStart={snapshot.window.start}
                   windowEnd={snapshot.window.end}
+                  columnForDay={(weekday) => (weekday - firstWeekday + 7) % 7}
                   draft={snapshot.routineStatus !== "active"}
                   status={blockCompletion(block, snapshot.submissions, snapshot.weekStart)}
                   metrics={metrics}
@@ -1034,6 +1135,7 @@ export default function WeekGrid(): React.ReactElement {
           task={selectedTask}
           dayWindow={snapshot.window}
           date={selectedDate ?? snapshot.weekStart}
+          dateForDay={(weekday) => blockDate(snapshot.weekStart, weekday)}
           submitted={selectedSubmitted}
           onToggleSubmission={(submitted) => {
             if (selectedDate === null) return;
@@ -1045,6 +1147,17 @@ export default function WeekGrid(): React.ReactElement {
           }}
           onClose={() => setSelectedBlockId(null)}
           onSave={handleSetBlock}
+        />
+      ) : null}
+      {rollover !== null ? (
+        <RolloverDialog
+          fromISO={rollover.from}
+          toISO={rollover.to}
+          count={rollover.blocks.length}
+          pending={rolloverPending}
+          error={rolloverError}
+          onMove={() => void moveRollover()}
+          onDecline={declineRollover}
         />
       ) : null}
     </div>

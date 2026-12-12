@@ -14,7 +14,6 @@ import {
   DAY_START,
   formatDuration,
   snap15,
-  WEEK_COLUMN_ORDER,
   type DayWindow,
   type ResizeEdge,
   type Span,
@@ -37,6 +36,8 @@ export interface RoutineBlockProps extends BlockCallbacks {
   /** The preset's schedulable window; drags and resizes clamp to it. */
   windowStart?: number;
   windowEnd?: number;
+  /** Map a template weekday to its column in the rolling window. */
+  columnForDay: (weekday: number) => number;
   /** Done (all milestones ticked) or overdue (past end, still open). */
   status?: "done" | "overdue" | null;
   draft: boolean;
@@ -80,6 +81,7 @@ export default function RoutineBlock({
   occupants,
   windowStart = DAY_START,
   windowEnd = DAY_END,
+  columnForDay,
   status = null,
   draft,
   metrics,
@@ -102,12 +104,8 @@ export default function RoutineBlock({
   } | null>(null);
 
   const shown = preview ?? { day: block.day, start: block.start, end: block.end };
-  const shownIndex = (WEEK_COLUMN_ORDER as readonly number[]).indexOf(shown.day);
-  const placement = blockPlacement(
-    shownIndex >= 0 ? shownIndex : displayIndex,
-    shown.start,
-    shown.end,
-  );
+  const shownIndex = columnForDay(shown.day);
+  const placement = blockPlacement(shownIndex, shown.start, shown.end);
   const duration = Math.max(block.end - block.start, 15);
 
   // FLIP: when the block's grid placement changes (a column hop during a drag,

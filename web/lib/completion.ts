@@ -1,18 +1,18 @@
-// Week dates and per-occurrence completion.
+// Rolling 7-day window and per-occurrence completion.
 //
-// The routine is a weekly template, so the grid is anchored to a real week
-// (Sunday first). Every block occurrence gets a calendar date; completion is
-// stored per (block, date) in `block_submissions`, so the same template row
-// can be done this week and open next week.
+// The routine is a weekly template, but the dashboard is a rolling window:
+// the first column is TODAY and the last is six days ahead. When a day ends,
+// the window slides one day to the right (the auto-roll lives in WeekGrid).
+//
+// Each block row stores a weekday (0 = Sunday … 6 = Saturday); it appears in
+// the one column whose date has that weekday. Completion is stored per
+// (block, calendar date) in `block_submissions`, so the same template row can
+// be done today and open on its next occurrence.
 //
 // Rules:
-//  - submitted for that block/date            -> "done" (green)
-//  - not submitted and the block's end passed  -> "overdue" (red)
-//  - otherwise                                 -> null (neutral)
-//
-// This is independent of the Daily milestones: the block dialog's Submit
-// button is the direct action, so a task with no milestones can still be
-// submitted (and an unsubmitted past block is visibly late).
+//  - submitted for that block/date             -> "done" (green)
+//  - not submitted and the block's end passed   -> "overdue" (red)
+//  - otherwise                                  -> null (neutral)
 
 export type CompletionStatus = "done" | "overdue" | null;
 
@@ -25,12 +25,9 @@ function isoDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-/** Sunday of the week containing `now`, as YYYY-MM-DD (local date). */
-export function weekStartISO(now: Date = new Date()): string {
-  const date = new Date(now);
-  date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - date.getDay());
-  return isoDate(date);
+/** Today's local date, YYYY-MM-DD. The dashboard's first column. */
+export function todayISO(now: Date = new Date()): string {
+  return isoDate(now);
 }
 
 /** `iso` + N days, as YYYY-MM-DD (local date arithmetic). */
@@ -40,18 +37,25 @@ export function addDaysISO(iso: string, days: number): string {
   return isoDate(date);
 }
 
-/** The calendar date of one grid day in the anchored week. */
-export function dayISO(weekStart: string, day: number): string {
-  return addDaysISO(weekStart, day);
+/** Weekday of a YYYY-MM-DD date (0 = Sunday … 6 = Saturday). */
+export function weekdayOf(iso: string): number {
+  return new Date(`${iso}T00:00:00`).getDay();
 }
 
-/** End-of-block Date on the block's calendar date. `end` may be 1440 (24:00). */
-export function blockEndDate(
-  weekStart: string,
-  day: number,
-  endMinutes: number,
-): Date {
-  const date = new Date(`${dayISO(weekStart, day)}T00:00:00`);
+/** The weekday of grid column `offset` (0 = first column = today). */
+export function columnWeekday(windowStart: string, offset: number): number {
+  return (weekdayOf(windowStart) + offset) % 7;
+}
+
+/** The date a block with `weekday` occurs in this rolling window. */
+export function blockDate(windowStart: string, weekday: number): string {
+  const offset = (weekday - weekdayOf(windowStart) + 7) % 7;
+  return addDaysISO(windowStart, offset);
+}
+
+/** End-of-block Date on the occurrence date. `end` may be 1440 (24:00). */
+export function blockEndDate(dateISO: string, endMinutes: number): Date {
+  const date = new Date(`${dateISO}T00:00:00`);
   date.setHours(Math.floor(endMinutes / 60), endMinutes % 60, 0, 0);
   return date;
 }
@@ -59,10 +63,10 @@ export function blockEndDate(
 export function blockCompletion(
   block: { id: string; day: number; end: number },
   submissions: CompletionSubmission[],
-  weekStart: string,
+  windowStart: string,
   now: Date = new Date(),
 ): CompletionStatus {
-  const date = dayISO(weekStart, block.day);
+  const date = blockDate(windowStart, block.day);
   if (
     submissions.some(
       (submission) => submission.blockId === block.id && submission.day === date,
@@ -70,7 +74,7 @@ export function blockCompletion(
   ) {
     return "done";
   }
-  return blockEndDate(weekStart, block.day, block.end).getTime() < now.getTime()
+  return blockEndDate(date, block.end).getTime() < now.getTime()
     ? "overdue"
     : null;
 }
@@ -90,10 +94,10 @@ const MONTHS = [
   "Dec",
 ] as const;
 
-/** "Dec 6 to Dec 12, 2026" for the week navigator. */
-export function weekLabel(weekStart: string): string {
-  const start = new Date(`${weekStart}T00:00:00`);
-  const end = new Date(`${addDaysISO(weekStart, 6)}T00:00:00`);
+/** "Dec 12 to Dec 18, 2026" for the rolling-window bar. */
+export function weekLabel(windowStart: string): string {
+  const start = new Date(`${windowStart}T00:00:00`);
+  const end = new Date(`${addDaysISO(windowStart, 6)}T00:00:00`);
   return `${MONTHS[start.getMonth()]} ${start.getDate()} to ${MONTHS[end.getMonth()]} ${end.getDate()}, ${end.getFullYear()}`;
 }
 
@@ -104,7 +108,7 @@ export function dateLabel(iso: string): string {
   return `${days[date.getDay()]} ${date.getDate()} ${MONTHS[date.getMonth()]}`;
 }
 
-/** Day-of-month for one grid column ("7" for Dec 7). */
-export function dayOfMonth(weekStart: string, day: number): number {
-  return new Date(`${dayISO(weekStart, day)}T00:00:00`).getDate();
+/** Day-of-month for grid column `offset` ("12" for the first day). */
+export function dayOfMonth(windowStart: string, offset: number): number {
+  return new Date(`${addDaysISO(windowStart, offset)}T00:00:00`).getDate();
 }

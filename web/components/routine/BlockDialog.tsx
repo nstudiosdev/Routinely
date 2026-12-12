@@ -13,7 +13,7 @@
 
 import { useEffect, useState } from "react";
 import type { RoutineBlock } from "../../lib/api-routine.ts";
-import { dateLabel } from "../../lib/completion.ts";
+import { dateLabel, todayISO } from "../../lib/completion.ts";
 import {
   DAY_LABELS,
   WEEK_COLUMN_ORDER,
@@ -26,6 +26,8 @@ export interface BlockDialogProps {
   dayWindow: { start: number; end: number };
   /** The occurrence date, YYYY-MM-DD, for this block in the displayed week. */
   date: string;
+  /** Date for one weekday in the displayed window (past days are locked). */
+  dateForDay: (weekday: number) => string;
   submitted: boolean;
   onToggleSubmission: (submitted: boolean) => void;
   onSaveTask: (title: string, description: string) => Promise<void>;
@@ -53,6 +55,7 @@ export default function BlockDialog({
   task,
   dayWindow,
   date,
+  dateForDay,
   submitted,
   onToggleSubmission,
   onSaveTask,
@@ -83,14 +86,18 @@ export default function BlockDialog({
   const minutesNumber = Math.max(0, Math.min(59, Math.round(Number(minutes) || 0)));
   const duration = hoursNumber * 60 + minutesNumber;
   const end = start === null ? null : start + duration;
+  const selectedDayDate = dateForDay(day);
+  const pastDay = selectedDayDate < todayISO();
   const valid =
     start !== null &&
     duration >= 1 &&
     end !== null &&
+    !pastDay &&
     start >= dayWindow.start &&
     end <= dayWindow.end;
-  const reason =
-    start === null
+  const reason = pastDay
+    ? "That day has passed. Pick today or a later day."
+    : start === null
       ? "Enter a start time like 09:30."
       : duration < 1
         ? "Duration must be at least 1 minute."
@@ -111,7 +118,7 @@ export default function BlockDialog({
   }
 
   async function onDone(): Promise<void> {
-    if (!valid || start === null || end === null) return;
+    if (!valid || pastDay || start === null || end === null) return;
     if (task !== null && task !== undefined && title.trim() === "") {
       setError("Task title cannot be empty.");
       return;
@@ -172,17 +179,22 @@ export default function BlockDialog({
         <div className="field">
           <label>Day</label>
           <div className="daypick">
-            {WEEK_COLUMN_ORDER.map((dayNumber) => (
-              <button
-                key={dayNumber}
-                type="button"
-                className={day === dayNumber ? "on" : ""}
-                aria-pressed={day === dayNumber}
-                onClick={() => setDay(dayNumber)}
-              >
-                {DAY_LABELS[dayNumber]?.slice(0, 3)}
-              </button>
-            ))}
+            {WEEK_COLUMN_ORDER.map((dayNumber) => {
+              const dayPast = dateForDay(dayNumber) < todayISO();
+              return (
+                <button
+                  key={dayNumber}
+                  type="button"
+                  className={day === dayNumber ? "on" : ""}
+                  aria-pressed={day === dayNumber}
+                  disabled={dayPast}
+                  title={dayPast ? "That day has passed" : undefined}
+                  onClick={() => setDay(dayNumber)}
+                >
+                  {DAY_LABELS[dayNumber]?.slice(0, 3)}
+                </button>
+              );
+            })}
           </div>
         </div>
 
