@@ -1,6 +1,9 @@
-// Tasks screen: server-derived list via explicit refresh (plan convention),
-// quick-add, edit dialog with the paperclip document flow, and animated
-// delete (confirm → `deleteTask` → FLIP removal → state update).
+// Tasks panel — the Tasks screen's body, reused on the routine tab.
+//
+// It owns the task list, quick-add, edit dialog (with the paperclip document
+// flow), animated delete, and the "tasks changed -> refresh the grid" hook.
+// The standalone /tasks route was removed once this panel lived here.
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -11,13 +14,13 @@ import {
   type Task,
   type TaskDocument,
 } from "../../lib/api-tasks.ts";
-import TaskList, { animateRemoveCard } from "../../components/tasks/TaskList.tsx";
-import QuickAdd from "../../components/tasks/QuickAdd.tsx";
-import TaskDialog, { type DialogMode } from "../../components/tasks/TaskDialog.tsx";
-import ConfirmDelete from "../../components/tasks/ConfirmDelete.tsx";
-import { useRoutineRefresh } from "../../components/routine/RefreshProvider.tsx";
+import TaskList, { animateRemoveCard } from "./TaskList.tsx";
+import QuickAdd from "./QuickAdd.tsx";
+import TaskDialog, { type DialogMode } from "./TaskDialog.tsx";
+import ConfirmDelete from "./ConfirmDelete.tsx";
+import { useRoutineRefresh } from "../routine/RefreshProvider.tsx";
 
-export default function TasksPage(): React.ReactElement {
+export default function TasksPanel(): React.ReactElement {
   const { refresh } = useRoutineRefresh();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [latestDocuments, setLatestDocuments] = useState<Record<string, string>>({});
@@ -114,7 +117,7 @@ export default function TasksPage(): React.ReactElement {
   }
 
   return (
-    <div className="view">
+    <div>
       {loading ? <p className="note">Loading tasks…</p> : null}
       {error ? <div className="add-err">{error}</div> : null}
       {!loading ? (
@@ -132,7 +135,8 @@ export default function TasksPage(): React.ReactElement {
         }}
       />
       <p className="note">
-        Attach documents in the edit dialog. PDF text is extracted in your browser before it reaches the server.
+        Attach documents in the edit dialog. PDF text is extracted in your browser
+        before it reaches the server.
       </p>
       {dialog ? (
         <TaskDialog

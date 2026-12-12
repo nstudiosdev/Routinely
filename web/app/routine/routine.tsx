@@ -1,6 +1,5 @@
-// Routine review screen: the week grid under the refresh bus.
-// The single RefreshProvider lives in `app/layout.tsx` (Task 6) so the chat
-// pane's `refresh()` after `changes` refetches this grid.
+// Routine tab: the rolled week grid, with a Tasks button that opens the task
+// popup. The standalone Tasks route was removed once that popup existed.
 //
 // `ProfileGate` opens a new account on the age + chronotype setup first: the
 // preset writes the sleep, peak and available-hours windows the generator and
@@ -8,16 +7,21 @@
 
 "use client";
 
+import { useState } from "react";
 import ProfileGate from "../../components/routine/ProfileGate.tsx";
 import WeekGrid from "../../components/routine/WeekGrid.tsx";
+import TasksModal from "../../components/tasks/TasksModal.tsx";
 
 export default function RoutinePage(): React.ReactElement {
+  const [tasksOpen, setTasksOpen] = useState(false);
+
   // The topbar already names the screen; a second heading would repeat it.
   return (
     <div className="view">
       <ProfileGate>
-        <WeekGrid />
+        <WeekGrid onOpenTasks={() => setTasksOpen(true)} />
       </ProfileGate>
+      {tasksOpen ? <TasksModal onClose={() => setTasksOpen(false)} /> : null}
     </div>
   );
 }

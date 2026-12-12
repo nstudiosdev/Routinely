@@ -741,7 +741,12 @@ export function useGridMetrics(
 
 export { applyDrag };
 
-export default function WeekGrid(): React.ReactElement {
+export interface WeekGridProps {
+  /** Opens the Tasks popup from the week bar. */
+  onOpenTasks?: () => void;
+}
+
+export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.ReactElement {
   const { version, refresh } = useRoutineRefresh();
   const [snapshot, setSnapshot] = useState<RoutineGridSnapshot>({
     ...INITIAL_SNAPSHOT,
@@ -966,6 +971,11 @@ export default function WeekGrid(): React.ReactElement {
           </button>
         )}
         <span className="weekbar-spacer" />
+        {onOpenTasks ? (
+          <button className="btn small" type="button" onClick={onOpenTasks}>
+            Tasks
+          </button>
+        ) : null}
       </div>
       {snapshot.banner ? (
         <div
