@@ -39,11 +39,11 @@ export const DAY_LABELS = [
 ] as const;
 
 /**
- * Display column order: copies the approved mockup's week-grid header row
- * verbatim (Mon … Sun). Day *numbers* still follow the 0 = Sunday convention
- * — only the presentation order is Monday-first.
+ * Display column order: Sunday first (0 … 6). Day numbers still follow the
+ * one shared convention (0 = Sunday … 6 = Saturday); only the presentation
+ * order changes.
  */
-export const WEEK_COLUMN_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+export const WEEK_COLUMN_ORDER = [0, 1, 2, 3, 4, 5, 6] as const;
 
 /** Snaps UP to the next quarter hour (10:07 → 10:15; exact quarters pass). */
 export function snap15(minutes: number): number {

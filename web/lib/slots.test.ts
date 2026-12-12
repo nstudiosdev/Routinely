@@ -50,15 +50,15 @@ describe("slots", () => {
     ]);
   });
 
-  it("column order copies the mockup header row verbatim (Mon..Sun)", () => {
+  it("column order starts on Sunday", () => {
     expect(WEEK_COLUMN_ORDER.map((day) => DAY_LABELS[day].slice(0, 3))).toEqual([
+      "Sun",
       "Mon",
       "Tue",
       "Wed",
       "Thu",
       "Fri",
       "Sat",
-      "Sun",
     ]);
   });
 
