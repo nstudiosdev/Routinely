@@ -60,6 +60,16 @@ export function formatDuration(minutes: number): string {
   return `${hours} h ${rest} min`;
 }
 
+/** Compact grid-header form: "45m", "2h", "21h30". */
+export function formatDurationCompact(minutes: number): string {
+  const total = Math.max(0, Math.round(minutes));
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
+  if (hours === 0) return `${rest}m`;
+  if (rest === 0) return `${hours}h`;
+  return `${hours}h${String(rest).padStart(2, "0")}`;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }

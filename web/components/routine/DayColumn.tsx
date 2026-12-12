@@ -6,7 +6,12 @@
 // grid-placed blocks for that day.
 
 import type { RoutineBlock as RoutineBlockModel } from "../../lib/api-routine.ts";
-import { DAY_END, DAY_LABELS, DAY_START, formatDuration } from "../../lib/slots.ts";
+import {
+  DAY_END,
+  DAY_LABELS,
+  DAY_START,
+  formatDurationCompact,
+} from "../../lib/slots.ts";
 import RoutineBlock, { blockPlacement, type BlockCallbacks } from "./RoutineBlock.tsx";
 import type { GridMetrics } from "./WeekGrid.tsx";
 
@@ -132,7 +137,7 @@ function Header({
   busyRatio: number;
   isToday: boolean;
 }): React.ReactElement {
-  const free = `${formatDuration(freeMinutes)} free`;
+  const free = `${formatDurationCompact(freeMinutes)} free`;
   return (
     <div
       className={`dayname${isToday ? " today" : ""}`}

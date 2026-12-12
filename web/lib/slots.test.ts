@@ -10,6 +10,7 @@ import {
   clampResize,
   clampToDay,
   formatDuration,
+  formatDurationCompact,
   slotKey,
   snap15,
 } from "./slots.ts";
@@ -84,6 +85,9 @@ describe("formatDuration", () => {
     expect(formatDuration(62)).toBe("1 h 2 min");
     expect(formatDuration(120)).toBe("2 h");
     expect(formatDuration(45)).toBe("45 min");
+    expect(formatDurationCompact(1290)).toBe("21h30");
+    expect(formatDurationCompact(120)).toBe("2h");
+    expect(formatDurationCompact(45)).toBe("45m");
   });
 });
 
