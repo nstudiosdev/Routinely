@@ -294,6 +294,34 @@ describe("POST /api/routines/generate", () => {
     expect(prompt).toContain("night owl aged 16");
   });
 
+  it("flexible profiles get the day-and-night rule, not fixed sleep rules", async () => {
+    const taskId = await createTask("Learn guitar");
+    const saved = await SELF.fetch(url("/api/settings"), {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({
+        availableHoursStart: "07:00",
+        availableHoursEnd: "23:00",
+        age: 28,
+        chronotype: "custom",
+        sleepStart: null,
+        sleepEnd: null,
+        peakStart: null,
+        peakEnd: null,
+      }),
+    });
+    expect(saved.status).toBe(200);
+
+    callModelMock.mockResolvedValue(blocksJson(taskId));
+    const generated = await post("/api/routines/generate");
+    expect(generated.status).toBe(200);
+
+    const prompt = promptOf(0);
+    expect(prompt).toContain("flexible schedule");
+    expect(prompt).not.toContain("Protected sleep window");
+    expect(prompt).not.toContain("Peak focus window");
+  });
+
   it("(b) mock returns { questions } → 200 needs_questions, NO routine row", async () => {
     await createTask("Learn guitar");
     callModelMock.mockResolvedValue(

@@ -1,7 +1,7 @@
 // @ts-expect-error TS2307: vitest resolves at test time (see api-settings.test.ts).
 import { describe, it, expect } from "vitest";
 import {
-  deriveCustom,
+  deriveFlexible,
   derivePreset,
   formatClock,
   formatHours,
@@ -16,7 +16,7 @@ import {
 
 // The preset math is the only thing a user cannot eyeball: a wrong bed time
 // silently eats sleep for a whole week. These pin the age curve, the sleep
-// bands, and the derived windows.
+// bands, the derived fixed windows, and the flexible plan.
 
 describe("meanMidSleep (ATUS age curve)", () => {
   it("is latest at 20 and advances with age", () => {
@@ -135,28 +135,28 @@ describe("derivePreset", () => {
   });
 });
 
-describe("deriveCustom", () => {
-  it("uses the user's sleep edges and clamps the schedulable window", () => {
-    const plan = deriveCustom("23:30", "08:00");
-    expect(plan).not.toBeNull();
-    expect(minutesToHHMM(plan!.wake)).toBe("08:00");
-    expect(minutesToHHMM(plan!.bed)).toBe("23:30");
-    expect(minutesToHHMM(plan!.availableStart)).toBe("08:00");
-    expect(minutesToHHMM(plan!.availableEnd)).toBe("23:00");
-    expect(formatHours(plan!.sleepNeed)).toBe("8.5 h");
+describe("deriveFlexible (Custom)", () => {
+  it("has no fixed wake, bed or peak and schedules the whole grid", () => {
+    const plan = deriveFlexible(28);
+    expect(plan.flexible).toBe(true);
+    expect(plan.wake).toBeNull();
+    expect(plan.bed).toBeNull();
+    expect(plan.peakStart).toBeNull();
+    expect(plan.peakEnd).toBeNull();
+    expect(plan.caffeineCutoff).toBeNull();
+    expect(plan.windDownStart).toBeNull();
+    expect(minutesToHHMM(plan.availableStart)).toBe("07:00");
+    expect(minutesToHHMM(plan.availableEnd)).toBe("23:00");
+    expect(formatHours(plan.sleepNeed)).toBe("8 h");
   });
 
-  it("custom teens still get the early-afternoon nap slot and no caffeine cutoff", () => {
-    const plan = deriveCustom("23:30", "08:00", 16);
-    expect(plan).not.toBeNull();
-    expect(plan!.napStart).toBe(13 * 60);
-    expect(plan!.napEnd).toBe(13 * 60 + 20);
-    expect(plan!.caffeineCutoff).toBeNull();
-  });
-
-  it("rejects a malformed time or a zero-length sleep window", () => {
-    expect(deriveCustom("8:00", "07:00")).toBeNull();
-    expect(deriveCustom("07:00", "07:00")).toBeNull();
+  it("keeps age-specific sleep need, the teen nap, and grid alignment", () => {
+    const teen = deriveFlexible(16);
+    expect(formatHours(teen.sleepNeed)).toBe("9 h");
+    expect(teen.napStart).toBe(13 * 60);
+    expect(teen.napEnd).toBe(13 * 60 + 20);
+    expect(isQuarterAligned(teen)).toBe(true);
+    expect(isQuarterAligned(deriveFlexible(28))).toBe(true);
   });
 });
 
@@ -176,7 +176,7 @@ describe("formatting", () => {
 });
 
 describe("planToSettings", () => {
-  it("writes the keys the settings endpoint stores", () => {
+  it("writes the fixed windows for a preset", () => {
     const plan = derivePreset("night_owl", 20);
     expect(planToSettings("night_owl", 20, plan)).toEqual({
       chronotype: "night_owl",
@@ -186,6 +186,19 @@ describe("planToSettings", () => {
       peakStart: "17:45",
       peakEnd: "20:45",
       availableHoursStart: "09:45",
+      availableHoursEnd: "23:00",
+    });
+  });
+
+  it("clears the fixed windows for a flexible plan", () => {
+    expect(planToSettings("custom", 28, deriveFlexible(28))).toEqual({
+      chronotype: "custom",
+      age: 28,
+      sleepStart: null,
+      sleepEnd: null,
+      peakStart: null,
+      peakEnd: null,
+      availableHoursStart: "07:00",
       availableHoursEnd: "23:00",
     });
   });

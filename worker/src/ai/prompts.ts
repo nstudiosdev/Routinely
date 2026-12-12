@@ -258,7 +258,14 @@ function rhythmRules(settings: Record<string, unknown>): string[] {
       `- Peak focus window: ${peakStart} to ${peakEnd}. Put the hardest and deadline-bound tasks here when possible.`,
     );
   }
-  if (chronotype !== "") {
+  if (chronotype === "custom") {
+    lines.push(
+      `- This user keeps a flexible schedule: they work across the day and evening and have no fixed sleep time. Do not assume a single peak; prefer the late morning and early evening for demanding work.`,
+    );
+    lines.push(
+      `- Never assume when they sleep. Leave 23:00-07:00 free unless the user explicitly asks for a night block.`,
+    );
+  } else if (chronotype !== "") {
     const who =
       age === null
         ? `a ${chronotype.replace("_", " ")}`

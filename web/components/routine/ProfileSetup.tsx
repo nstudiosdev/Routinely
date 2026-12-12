@@ -5,6 +5,9 @@
 // collects the two inputs, previews the derived windows, and writes them to
 // `PUT /api/settings` (which also sets the available-hours window the worker
 // and validator already read).
+//
+// Custom is a flexible day-and-night schedule: no fixed wake, bed or peak is
+// written, so the worker stops assuming a rhythm.
 
 "use client";
 
@@ -13,7 +16,7 @@ import { getSettings, putSettings } from "../../lib/api-settings.ts";
 import {
   CHRONOTYPE_BLURBS,
   CHRONOTYPE_LABELS,
-  deriveCustom,
+  deriveFlexible,
   derivePreset,
   formatClock,
   formatHours,
@@ -32,53 +35,70 @@ export interface ProfileSetupProps {
 
 const CHRONOTYPES: Chronotype[] = ["early_bird", "night_owl", "custom"];
 
-function PlanPreview({ plan }: { plan: RhythmPlan }): React.ReactElement {
+function previewRows(plan: RhythmPlan, age: number | null): Array<[string, string]> {
+  const rows: Array<[string, string]> = [
+    [
+      "Sleep need",
+      plan.flexible ? `${formatHours(plan.sleepNeed)} per 24 h` : formatHours(plan.sleepNeed),
+    ],
+  ];
+
+  if (plan.flexible) {
+    rows.push(["Schedule", "Day and night"]);
+    rows.push(["Peak focus", "Late morning and early evening"]);
+  } else {
+    rows.push(["Wake", formatClock(plan.wake)]);
+    rows.push(["Sleep", formatClock(plan.bed)]);
+    rows.push([
+      "Peak focus",
+      `${formatClock(plan.peakStart)} to ${formatClock(plan.peakEnd)}`,
+    ]);
+  }
+
+  rows.push([
+    "Schedulable",
+    `${formatClock(plan.availableStart)} to ${formatClock(plan.availableEnd)}`,
+  ]);
+
+  const caffeine = plan.flexible
+    ? age !== null && age < 18
+      ? "Avoid under 18"
+      : "No fixed cutoff"
+    : plan.caffeineCutoff === null
+      ? "Avoid under 18"
+      : `Last ${formatClock(plan.caffeineCutoff)}`;
+  rows.push(["Caffeine", caffeine]);
+
+  rows.push([
+    "Wind down",
+    plan.windDownStart === null ? "No fixed time" : formatClock(plan.windDownStart),
+  ]);
+
+  if (plan.napStart !== null) {
+    rows.push([
+      "Optional nap",
+      `${formatClock(plan.napStart)} to ${formatClock(plan.napEnd ?? plan.napStart + 20)}`,
+    ]);
+  }
+
+  return rows;
+}
+
+function PlanPreview({
+  plan,
+  age,
+}: {
+  plan: RhythmPlan;
+  age: number | null;
+}): React.ReactElement {
   return (
     <div className="plan" aria-label="Derived windows">
-      <div>
-        <span className="k">Sleep need</span>
-        <span className="v">{formatHours(plan.sleepNeed)}</span>
-      </div>
-      <div>
-        <span className="k">Wake</span>
-        <span className="v">{formatClock(plan.wake)}</span>
-      </div>
-      <div>
-        <span className="k">Sleep</span>
-        <span className="v">{formatClock(plan.bed)}</span>
-      </div>
-      <div>
-        <span className="k">Peak focus</span>
-        <span className="v">
-          {formatClock(plan.peakStart)} to {formatClock(plan.peakEnd)}
-        </span>
-      </div>
-      <div>
-        <span className="k">Schedulable</span>
-        <span className="v">
-          {formatClock(plan.availableStart)} to {formatClock(plan.availableEnd)}
-        </span>
-      </div>
-      <div>
-        <span className="k">Caffeine</span>
-        <span className="v">
-          {plan.caffeineCutoff === null
-            ? "Avoid under 18"
-            : `Last ${formatClock(plan.caffeineCutoff)}`}
-        </span>
-      </div>
-      <div>
-        <span className="k">Wind down</span>
-        <span className="v">{formatClock(plan.windDownStart)}</span>
-      </div>
-      {plan.napStart !== null ? (
-        <div>
-          <span className="k">Optional nap</span>
-          <span className="v">
-            {formatClock(plan.napStart)} to {formatClock(plan.napEnd ?? plan.napStart + 20)}
-          </span>
+      {previewRows(plan, age).map(([label, value]) => (
+        <div key={label}>
+          <span className="k">{label}</span>
+          <span className="v">{value}</span>
         </div>
-      ) : null}
+      ))}
     </div>
   );
 }
@@ -90,8 +110,6 @@ export default function ProfileSetup({
 }: ProfileSetupProps): React.ReactElement {
   const [chronotype, setChronotype] = useState<Chronotype | null>(null);
   const [age, setAge] = useState("");
-  const [sleepStart, setSleepStart] = useState("23:00");
-  const [sleepEnd, setSleepEnd] = useState("07:00");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -104,8 +122,6 @@ export default function ProfileSetup({
         if (!alive) return;
         if (settings.chronotype) setChronotype(settings.chronotype);
         if (typeof settings.age === "number") setAge(String(settings.age));
-        if (settings.sleepStart) setSleepStart(settings.sleepStart);
-        if (settings.sleepEnd) setSleepEnd(settings.sleepEnd);
       })
       .catch(() => {
         // A failed prefill still leaves a usable form.
@@ -127,9 +143,9 @@ export default function ProfileSetup({
 
   const plan = useMemo<RhythmPlan | null>(() => {
     if (chronotype === null) return null;
-    if (chronotype === "custom") return deriveCustom(sleepStart, sleepEnd, ageNumber);
+    if (chronotype === "custom") return deriveFlexible(ageNumber);
     return derivePreset(chronotype, ageNumber);
-  }, [chronotype, sleepStart, sleepEnd, ageNumber]);
+  }, [chronotype, ageNumber]);
 
   const canSave = plan !== null && ageValid && !saving;
 
@@ -214,44 +230,13 @@ export default function ProfileSetup({
         </fieldset>
 
         {chronotype === "custom" ? (
-          <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
-            <div className="field" style={{ flex: "1 1 120px" }}>
-              <label htmlFor="rhythm-sleep-start">Bedtime</label>
-              <input
-                id="rhythm-sleep-start"
-                type="text"
-                inputMode="numeric"
-                placeholder="23:00"
-                value={sleepStart}
-                disabled={saving}
-                onChange={(event) => {
-                  setSleepStart(event.target.value);
-                  setSaved(false);
-                }}
-              />
-            </div>
-            <div className="field" style={{ flex: "1 1 120px" }}>
-              <label htmlFor="rhythm-sleep-end">Wake</label>
-              <input
-                id="rhythm-sleep-end"
-                type="text"
-                inputMode="numeric"
-                placeholder="07:00"
-                value={sleepEnd}
-                disabled={saving}
-                onChange={(event) => {
-                  setSleepEnd(event.target.value);
-                  setSaved(false);
-                }}
-              />
-            </div>
-          </div>
+          <p className="note">
+            Flexible schedule: work can land anywhere from 7:00 AM to 11:00 PM,
+            and no bedtime is assumed.
+          </p>
         ) : null}
 
-        {plan !== null ? <PlanPreview plan={plan} /> : null}
-        {chronotype === "custom" && plan === null ? (
-          <p className="note">Use HH:MM times, and keep bedtime different from wake.</p>
-        ) : null}
+        {plan !== null ? <PlanPreview plan={plan} age={ageNumber} /> : null}
 
         {error !== null ? (
           <p role="alert" className="add-err">

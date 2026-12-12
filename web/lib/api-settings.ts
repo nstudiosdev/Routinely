@@ -34,10 +34,10 @@ export interface PutSettingsPatch {
   model?: string;
   age?: number | null;
   chronotype?: "early_bird" | "night_owl" | "custom" | null;
-  sleepStart?: string;
-  sleepEnd?: string;
-  peakStart?: string;
-  peakEnd?: string;
+  sleepStart?: string | null;
+  sleepEnd?: string | null;
+  peakStart?: string | null;
+  peakEnd?: string | null;
 }
 
 export async function getSettings(): Promise<{ settings: ChatSettings }> {

@@ -220,6 +220,42 @@ describe("GET/PUT /api/settings", () => {
     });
   });
 
+  it("clears the fixed windows when a flexible profile sends null", async () => {
+    await putSettings({
+      availableHoursStart: "09:45",
+      availableHoursEnd: "23:00",
+      age: 20,
+      chronotype: "night_owl",
+      sleepStart: "01:45",
+      sleepEnd: "09:45",
+      peakStart: "17:45",
+      peakEnd: "20:45",
+    });
+
+    const cleared = await putSettings({
+      availableHoursStart: "07:00",
+      availableHoursEnd: "23:00",
+      age: 20,
+      chronotype: "custom",
+      sleepStart: null,
+      sleepEnd: null,
+      peakStart: null,
+      peakEnd: null,
+    });
+    expect(cleared.status).toBe(200);
+
+    const get = await getSettings();
+    expect(get.body.settings).toMatchObject({
+      chronotype: "custom",
+      sleepStart: "",
+      sleepEnd: "",
+      peakStart: "",
+      peakEnd: "",
+      availableHoursStart: "07:00",
+      availableHoursEnd: "23:00",
+    });
+  });
+
   it("rejects an out-of-band age and an unknown chronotype with 422", async () => {
     const badAge = await putSettings({
       availableHoursStart: "07:00",

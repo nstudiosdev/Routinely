@@ -2,6 +2,13 @@
 // windows derived from published values. Pure functions, no React, so the
 // arithmetic is headless-testable.
 //
+// Two shapes:
+//  - Fixed plans (Early bird / Night owl): one wake time, one protected sleep
+//    window, one peak focus window, all derived from age.
+//  - Flexible plan (Custom): the user works across day and evening with no
+//    fixed bedtime, so the plan has no fixed wake/sleep/peak. The schedulable
+//    window is the whole grid and the worker is told not to assume a rhythm.
+//
 // Sources encoded below:
 //
 // 1. Chronotype by age. Fischer, Pruessner, Rasch, Roenneberg et al.,
@@ -26,8 +33,8 @@
 //    of children and adolescents, so under-18 plans report "avoid" instead of
 //    a cutoff time.
 //
-// Every output snaps to 15 minutes, the grid's resolution. The schedulable
-// window stays inside the worker's hard 07:00-23:00 bounds.
+// Every fixed output snaps to 15 minutes, the grid's resolution. The
+// schedulable window stays inside the worker's hard 07:00-23:00 bounds.
 
 export type Chronotype = "early_bird" | "night_owl" | "custom";
 export type PresetChronotype = Exclude<Chronotype, "custom">;
@@ -42,7 +49,7 @@ export const CHRONOTYPE_LABELS: Record<Chronotype, string> = {
 export const CHRONOTYPE_BLURBS: Record<Chronotype, string> = {
   early_bird: "Sharpest in the morning, sleeps early.",
   night_owl: "Sharpest in the evening, wakes late, one protected sleep block.",
-  custom: "Set your own sleep and peak windows.",
+  custom: "Works day and night, no fixed sleep schedule.",
 };
 
 export const LIFE_STAGE_LABELS: Record<LifeStage, string> = {
@@ -79,7 +86,6 @@ const PEAK_OFFSET: Record<PresetChronotype, number> = {
   night_owl: 480, // 8 h after wake
 };
 const PEAK_LENGTH = 180;
-const CUSTOM_PEAK_OFFSET = 240; // 4 h after wake
 
 /** Mean mid-sleep on work-free days, minutes from midnight, by age. */
 const MSF_ANCHORS: ReadonlyArray<readonly [number, number]> = [
@@ -104,22 +110,39 @@ const MSF_ANCHORS: ReadonlyArray<readonly [number, number]> = [
   [80, 170], // 2:50 (80+ bucket)
 ];
 
-/** A derived plan; every value is minutes from midnight (0-1439). */
-export interface RhythmPlan {
-  wake: number;
-  bed: number;
+interface PlanBase {
   sleepNeed: number;
-  peakStart: number;
-  peakEnd: number;
   availableStart: number;
   availableEnd: number;
-  /** Bed minus 8 h for adults; null for under-18 (avoid caffeine entirely). */
-  caffeineCutoff: number | null;
-  windDownStart: number;
   /** Early-afternoon nap slot, teens only; null when not recommended. */
   napStart: number | null;
   napEnd: number | null;
 }
+
+/** One wake time, one sleep window, one peak. */
+export interface FixedPlan extends PlanBase {
+  flexible: false;
+  wake: number;
+  bed: number;
+  peakStart: number;
+  peakEnd: number;
+  /** Bed minus 8 h for adults; null for under-18 (avoid caffeine entirely). */
+  caffeineCutoff: number | null;
+  windDownStart: number;
+}
+
+/** Day and night, no fixed sleep schedule. */
+export interface FlexiblePlan extends PlanBase {
+  flexible: true;
+  wake: null;
+  bed: null;
+  peakStart: null;
+  peakEnd: null;
+  caffeineCutoff: null;
+  windDownStart: null;
+}
+
+export type RhythmPlan = FixedPlan | FlexiblePlan;
 
 export function lifeStage(age: number | null): LifeStage {
   if (age === null || !Number.isFinite(age)) return "adult";
@@ -198,26 +221,53 @@ export function formatHours(minutes: number): string {
   return Number.isInteger(hours) ? `${hours} h` : `${hours.toFixed(1)} h`;
 }
 
-/** Shared tail: bed-relative guidance and the schedulable window. */
-function finishPlan(
-  wake: number,
-  bed: number,
-  sleepNeed: number,
-  peakStart: number,
-  peakEnd: number,
-  napStart: number | null,
-  age: number | null,
-): RhythmPlan {
+function schedulableWindow(wake: number, bed: number): {
+  availableStart: number;
+  availableEnd: number;
+} {
   const bedAbsolute = bed >= wake ? bed : bed + 1440;
   const availableStart = clamp(wake, GRID_START, GRID_END - 60);
-  const availableEnd = clamp(bedAbsolute, availableStart + 60, GRID_END);
-  const under18 = age !== null && age < 18;
   return {
+    availableStart,
+    availableEnd: clamp(bedAbsolute, availableStart + 60, GRID_END),
+  };
+}
+
+/**
+ * Derives a fixed plan (Early bird / Night owl). `null` age falls back to the
+ * adult band, so the panel can preview before the user types a number.
+ */
+export function derivePreset(
+  chronotype: PresetChronotype,
+  age: number | null,
+): FixedPlan {
+  const sleepNeed = sleepNeedMinutes(age);
+  const msf =
+    meanMidSleep(age) - MSF_SLEEP_CORRECTION + CHRONOTYPE_OFFSET[chronotype];
+
+  const wake = clamp(snap(msf + sleepNeed / 2), WAKE_FLOOR, WAKE_CEILING);
+  const bed = mod1440(wake - sleepNeed);
+  const { availableStart, availableEnd } = schedulableWindow(wake, bed);
+
+  const peakStart = snap(wake + PEAK_OFFSET[chronotype]);
+  const peakEnd = Math.min(
+    snap(wake + PEAK_OFFSET[chronotype] + PEAK_LENGTH),
+    GRID_END,
+  );
+
+  const under18 = age !== null && age < 18;
+  // Teens commonly nap; a 20-minute early-afternoon slot does not push the
+  // night's sleep drive away. Everyone else gets no scheduled nap.
+  const napStart = lifeStage(age) === "teen" ? 13 * 60 : null;
+
+  return {
+    flexible: false,
+    sleepNeed,
     wake,
     bed,
-    sleepNeed,
     peakStart,
-    peakEnd: peakEnd > peakStart ? peakEnd : Math.min(peakStart + PEAK_LENGTH, GRID_END),
+    peakEnd:
+      peakEnd > peakStart ? peakEnd : Math.min(peakStart + PEAK_LENGTH, GRID_END),
     availableStart,
     availableEnd,
     caffeineCutoff: under18 ? null : mod1440(bed - 8 * 60),
@@ -228,68 +278,57 @@ function finishPlan(
 }
 
 /**
- * Derives a full plan from a preset and an age. `null` age falls back to the
- * adult band, so the panel can preview before the user types a number.
+ * Derives the flexible plan (Custom): the whole grid is schedulable, and no
+ * wake, bed or peak is assumed. Sleep need is still reported, because a
+ * flexible schedule does not remove the need for sleep.
  */
-export function derivePreset(
-  chronotype: PresetChronotype,
-  age: number | null,
-): RhythmPlan {
-  const sleepNeed = sleepNeedMinutes(age);
-  const msf =
-    meanMidSleep(age) - MSF_SLEEP_CORRECTION + CHRONOTYPE_OFFSET[chronotype];
-
-  const wake = clamp(
-    snap(msf + sleepNeed / 2),
-    WAKE_FLOOR,
-    WAKE_CEILING,
-  );
-  const bed = mod1440(wake - sleepNeed);
-
-  const peakStart = snap(wake + PEAK_OFFSET[chronotype]);
-  const peakEnd = Math.min(snap(wake + PEAK_OFFSET[chronotype] + PEAK_LENGTH), GRID_END);
-
-  // Teens commonly nap; a 20-minute early-afternoon slot does not push the
-  // night's sleep drive away. Everyone else gets no scheduled nap.
+export function deriveFlexible(age: number | null): FlexiblePlan {
   const napStart = lifeStage(age) === "teen" ? 13 * 60 : null;
-
-  return finishPlan(wake, bed, sleepNeed, peakStart, peakEnd, napStart, age);
+  return {
+    flexible: true,
+    sleepNeed: sleepNeedMinutes(age),
+    wake: null,
+    bed: null,
+    peakStart: null,
+    peakEnd: null,
+    availableStart: GRID_START,
+    availableEnd: GRID_END,
+    caffeineCutoff: null,
+    windDownStart: null,
+    napStart,
+    napEnd: napStart === null ? null : napStart + 20,
+  };
 }
 
-/** A custom plan: the user's own sleep edges, with the grid clamp applied. */
-export function deriveCustom(
-  sleepStart: string,
-  sleepEnd: string,
-  age: number | null = null,
-): RhythmPlan | null {
-  const bed = hhmmToMinutes(sleepStart);
-  const wake = hhmmToMinutes(sleepEnd);
-  if (bed === null || wake === null || bed === wake) return null;
-
-  // With no measured chronotype, the default peak sits 4-7 h after wake.
-  const peakStart = snap(wake + CUSTOM_PEAK_OFFSET);
-  const peakEnd = Math.min(snap(wake + CUSTOM_PEAK_OFFSET + PEAK_LENGTH), GRID_END);
-  const sleepNeed = mod1440(wake - bed) || sleepNeedMinutes(age);
-  const napStart = lifeStage(age) === "teen" ? 13 * 60 : null;
-
-  return finishPlan(wake, bed, sleepNeed, peakStart, peakEnd, napStart, age);
-}
-
-/** True when every time value is on the 15-minute grid. */
+/** True when every schedulable time value is on the 15-minute grid. */
 export function isQuarterAligned(plan: RhythmPlan): boolean {
-  return Object.values(plan).every(
-    (value) => value === null || value % 15 === 0,
-  );
+  // The nap is a 20-minute recommendation, not a grid block, so it is exempt.
+  const values = [
+    plan.availableStart,
+    plan.availableEnd,
+    plan.sleepNeed,
+    plan.wake,
+    plan.bed,
+    plan.peakStart,
+    plan.peakEnd,
+    plan.caffeineCutoff,
+    plan.windDownStart,
+  ];
+  return values.every((value) => value === null || value % 15 === 0);
 }
 
-/** The settings keys a preset writes; the shape `PUT /api/settings` accepts. */
+/**
+ * The settings keys a plan writes; the shape `PUT /api/settings` accepts.
+ * A flexible plan clears the fixed windows (`null`) so the worker stops
+ * assuming a rhythm.
+ */
 export interface RhythmSettings {
   chronotype: Chronotype;
   age: number;
-  sleepStart: string;
-  sleepEnd: string;
-  peakStart: string;
-  peakEnd: string;
+  sleepStart: string | null;
+  sleepEnd: string | null;
+  peakStart: string | null;
+  peakEnd: string | null;
   availableHoursStart: string;
   availableHoursEnd: string;
 }
@@ -299,6 +338,18 @@ export function planToSettings(
   age: number,
   plan: RhythmPlan,
 ): RhythmSettings {
+  if (plan.flexible) {
+    return {
+      chronotype: "custom",
+      age,
+      sleepStart: null,
+      sleepEnd: null,
+      peakStart: null,
+      peakEnd: null,
+      availableHoursStart: minutesToHHMM(plan.availableStart),
+      availableHoursEnd: minutesToHHMM(plan.availableEnd),
+    };
+  }
   return {
     chronotype,
     age,
