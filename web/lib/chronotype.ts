@@ -21,7 +21,10 @@
 //    phase (temperature, melatonin) runs 1-2 h earlier than young adults,
 //    observable from around age 40.
 // 5. Caffeine cutoff. Drake et al. (2013): caffeine 6 h before bed cost about
-//    an hour of sleep; we keep the common 8 h guidance as a margin.
+//    an hour of sleep; we keep the common 8 h guidance as a margin. This only
+//    applies to adults: the AAP holds that caffeine has no place in the diet
+//    of children and adolescents, so under-18 plans report "avoid" instead of
+//    a cutoff time.
 //
 // Every output snaps to 15 minutes, the grid's resolution. The schedulable
 // window stays inside the worker's hard 07:00-23:00 bounds.
@@ -110,7 +113,8 @@ export interface RhythmPlan {
   peakEnd: number;
   availableStart: number;
   availableEnd: number;
-  caffeineCutoff: number;
+  /** Bed minus 8 h for adults; null for under-18 (avoid caffeine entirely). */
+  caffeineCutoff: number | null;
   windDownStart: number;
   /** Early-afternoon nap slot, teens only; null when not recommended. */
   napStart: number | null;
@@ -202,10 +206,12 @@ function finishPlan(
   peakStart: number,
   peakEnd: number,
   napStart: number | null,
+  age: number | null,
 ): RhythmPlan {
   const bedAbsolute = bed >= wake ? bed : bed + 1440;
   const availableStart = clamp(wake, GRID_START, GRID_END - 60);
   const availableEnd = clamp(bedAbsolute, availableStart + 60, GRID_END);
+  const under18 = age !== null && age < 18;
   return {
     wake,
     bed,
@@ -214,7 +220,7 @@ function finishPlan(
     peakEnd: peakEnd > peakStart ? peakEnd : Math.min(peakStart + PEAK_LENGTH, GRID_END),
     availableStart,
     availableEnd,
-    caffeineCutoff: mod1440(bed - 8 * 60),
+    caffeineCutoff: under18 ? null : mod1440(bed - 8 * 60),
     windDownStart: mod1440(bed - 60),
     napStart,
     napEnd: napStart === null ? null : napStart + 20,
@@ -247,7 +253,7 @@ export function derivePreset(
   // night's sleep drive away. Everyone else gets no scheduled nap.
   const napStart = lifeStage(age) === "teen" ? 13 * 60 : null;
 
-  return finishPlan(wake, bed, sleepNeed, peakStart, peakEnd, napStart);
+  return finishPlan(wake, bed, sleepNeed, peakStart, peakEnd, napStart, age);
 }
 
 /** A custom plan: the user's own sleep edges, with the grid clamp applied. */
@@ -266,7 +272,7 @@ export function deriveCustom(
   const sleepNeed = mod1440(wake - bed) || sleepNeedMinutes(age);
   const napStart = lifeStage(age) === "teen" ? 13 * 60 : null;
 
-  return finishPlan(wake, bed, sleepNeed, peakStart, peakEnd, napStart);
+  return finishPlan(wake, bed, sleepNeed, peakStart, peakEnd, napStart, age);
 }
 
 /** True when every time value is on the 15-minute grid. */

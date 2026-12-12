@@ -82,6 +82,8 @@ describe("derivePreset", () => {
     // Teens get a 20-minute early-afternoon nap slot.
     expect(teen.napStart).toBe(13 * 60);
     expect(teen.napEnd).toBe(13 * 60 + 20);
+    // And no caffeine cutoff: the AAP advises against caffeine under 18.
+    expect(teen.caffeineCutoff).toBeNull();
   });
 
   it("13-year-olds need more sleep than 16-year-olds", () => {
@@ -89,6 +91,7 @@ describe("derivePreset", () => {
     expect(formatHours(young.sleepNeed)).toBe("9.5 h");
     expect(minutesToHHMM(young.wake)).toBe("06:30");
     expect(minutesToHHMM(young.bed)).toBe("21:00");
+    expect(young.caffeineCutoff).toBeNull();
   });
 
   it("35-year-olds wake earlier than 20-year-olds on the same preset", () => {
@@ -116,10 +119,13 @@ describe("derivePreset", () => {
     expect(minutesToHHMM(plan.peakStart)).toBe("15:45");
   });
 
-  it("caffeine cutoff is eight hours before bed", () => {
+  it("caffeine cutoff is eight hours before bed, adults only", () => {
     const plan = derivePreset("night_owl", 20);
-    expect(minutesToHHMM(plan.caffeineCutoff)).toBe("17:45");
+    expect(minutesToHHMM(plan.caffeineCutoff!)).toBe("17:45");
     expect(minutesToHHMM(plan.windDownStart)).toBe("00:45");
+    // 18 is the boundary: 17 gets "avoid", 18 gets a cutoff.
+    expect(derivePreset("night_owl", 17).caffeineCutoff).toBeNull();
+    expect(derivePreset("night_owl", 18).caffeineCutoff).not.toBeNull();
   });
 
   it("null age falls back to the adult band and every value snaps to 15 min", () => {
@@ -140,11 +146,12 @@ describe("deriveCustom", () => {
     expect(formatHours(plan!.sleepNeed)).toBe("8.5 h");
   });
 
-  it("custom teens still get the early-afternoon nap slot", () => {
+  it("custom teens still get the early-afternoon nap slot and no caffeine cutoff", () => {
     const plan = deriveCustom("23:30", "08:00", 16);
     expect(plan).not.toBeNull();
     expect(plan!.napStart).toBe(13 * 60);
     expect(plan!.napEnd).toBe(13 * 60 + 20);
+    expect(plan!.caffeineCutoff).toBeNull();
   });
 
   it("rejects a malformed time or a zero-length sleep window", () => {

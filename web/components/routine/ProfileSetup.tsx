@@ -60,8 +60,12 @@ function PlanPreview({ plan }: { plan: RhythmPlan }): React.ReactElement {
         </span>
       </div>
       <div>
-        <span className="k">Last coffee</span>
-        <span className="v">{formatClock(plan.caffeineCutoff)}</span>
+        <span className="k">Caffeine</span>
+        <span className="v">
+          {plan.caffeineCutoff === null
+            ? "Avoid under 18"
+            : `Last ${formatClock(plan.caffeineCutoff)}`}
+        </span>
       </div>
       <div>
         <span className="k">Wind down</span>
