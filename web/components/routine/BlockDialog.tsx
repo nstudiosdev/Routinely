@@ -1,17 +1,19 @@
 // Block detail dialog: opened by clicking a routine block.
 //
-// Shows the task name and description, and lets the user set the block's day,
-// start time and exact duration (hours + minutes, minutes step 15 but any
-// value can be typed). "Done" persists via the exact-placement PUT endpoint;
-// the worker still rejects overlaps and anything outside the preset window.
+// Shows the occurrence date and task, and lets the user:
+//  - edit the task title and description (persisted to the task row),
+//  - set the block's day, start time and exact duration (hours + minutes),
+//  - Submit / undo the submission for this occurrence (green / red on the grid).
 //
-// Minute precision is intentional here: drag and resize stay on the 15-minute
-// grid, while the dialog can express values like 1 h 2 min.
+// Minute precision is intentional: drag and resize stay on the 15-minute grid,
+// while the dialog can express values like 1 h 2 min. The worker still rejects
+// overlaps and anything outside the preset window.
 
 "use client";
 
 import { useEffect, useState } from "react";
 import type { RoutineBlock } from "../../lib/api-routine.ts";
+import { dateLabel } from "../../lib/completion.ts";
 import {
   DAY_LABELS,
   WEEK_COLUMN_ORDER,
@@ -22,6 +24,11 @@ export interface BlockDialogProps {
   block: RoutineBlock;
   task?: { title: string; description: string } | null;
   dayWindow: { start: number; end: number };
+  /** The occurrence date, YYYY-MM-DD, for this block in the displayed week. */
+  date: string;
+  submitted: boolean;
+  onToggleSubmission: (submitted: boolean) => void;
+  onSaveTask: (title: string, description: string) => Promise<void>;
   onClose: () => void;
   onSave: (day: number, startMinutes: number, endMinutes: number) => Promise<void>;
 }
@@ -45,15 +52,22 @@ export default function BlockDialog({
   block,
   task,
   dayWindow,
+  date,
+  submitted,
+  onToggleSubmission,
+  onSaveTask,
   onClose,
   onSave,
 }: BlockDialogProps): React.ReactElement {
   const initialDuration = Math.max(block.end - block.start, 1);
+  const [title, setTitle] = useState(task?.title ?? "");
+  const [description, setDescription] = useState(task?.description ?? "");
   const [day, setDay] = useState(block.day);
   const [startText, setStartText] = useState(hhmm(block.start));
   const [hours, setHours] = useState(String(Math.floor(initialDuration / 60)));
   const [minutes, setMinutes] = useState(String(initialDuration % 60));
   const [pending, setPending] = useState(false);
+  const [pendingSubmit, setPendingSubmit] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -86,11 +100,28 @@ export default function BlockDialog({
             ? "The block would end after the available window."
             : null;
 
+  async function onToggle(): Promise<void> {
+    setPendingSubmit(true);
+    setError(null);
+    try {
+      onToggleSubmission(!submitted);
+    } finally {
+      setPendingSubmit(false);
+    }
+  }
+
   async function onDone(): Promise<void> {
     if (!valid || start === null || end === null) return;
+    if (task !== null && task !== undefined && title.trim() === "") {
+      setError("Task title cannot be empty.");
+      return;
+    }
     setPending(true);
     setError(null);
     try {
+      if (task !== null && task !== undefined) {
+        await onSaveTask(title.trim(), description.trim());
+      }
       await onSave(day, start, end);
     } catch (unknown) {
       setError(unknown instanceof Error ? unknown.message : "Could not save.");
@@ -103,17 +134,40 @@ export default function BlockDialog({
       <div className="scrim" onClick={onClose}></div>
       <div className="dialog" role="dialog" aria-modal="true" aria-label="Block details">
         <div className="dialog-head">
-          <h3>{task?.title ?? (block.kind === "fixed" ? "Fixed block" : "Block")}</h3>
+          <h3>Block details</h3>
           <button className="btn ghost small" type="button" onClick={onClose}>
             Close
           </button>
         </div>
 
-        <p className="sub" style={{ minHeight: "16px" }}>
-          {task?.description && task.description.trim() !== ""
-            ? task.description
-            : "No description."}
-        </p>
+        <p className="note mono">{dateLabel(date)}</p>
+
+        {task !== null && task !== undefined ? (
+          <>
+            <div className="field">
+              <label htmlFor="block-title">Task</label>
+              <input
+                id="block-title"
+                type="text"
+                value={title}
+                disabled={pending}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="block-description">Description</label>
+              <textarea
+                id="block-description"
+                rows={3}
+                value={description}
+                disabled={pending}
+                onChange={(event) => setDescription(event.target.value)}
+              />
+            </div>
+          </>
+        ) : (
+          <p className="sub">This block has no linked task.</p>
+        )}
 
         <div className="field">
           <label>Day</label>
@@ -179,6 +233,31 @@ export default function BlockDialog({
             ? `${hhmm(start)} to ${hhmm(end)} · ${formatDuration(duration)}`
             : `${formatDuration(duration)}`}
         </p>
+
+        <div className="submit-row">
+          {submitted ? (
+            <>
+              <span className="submit-state done">Submitted</span>
+              <button
+                className="btn ghost small"
+                type="button"
+                disabled={pendingSubmit}
+                onClick={() => void onToggle()}
+              >
+                Undo
+              </button>
+            </>
+          ) : (
+            <button
+              className="btn primary"
+              type="button"
+              disabled={pendingSubmit}
+              onClick={() => void onToggle()}
+            >
+              {pendingSubmit ? "Submitting…" : "Submit block"}
+            </button>
+          )}
+        </div>
 
         {reason !== null ? (
           <p className="note" role="status">

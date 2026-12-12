@@ -15,7 +15,9 @@ import {
   insertReplanFeedback,
   insertRoutine,
   insertScheduleBlocks,
+  listBlockSubmissionsBetween,
   listScheduleBlocks,
+  setBlockSubmission,
   type NewScheduleBlock,
   type ScheduleBlockRecord,
   type Task,
@@ -102,6 +104,14 @@ const setBlockBodySchema = z.object({
   day: z.number().int().min(MIN_DAY_OF_WEEK).max(MAX_DAY_OF_WEEK),
   startMinutes: z.number().int(),
   endMinutes: z.number().int(),
+});
+
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Body accepted by `PUT /api/routines/:id/blocks/:blockId/submission`. */
+const submissionBodySchema = z.object({
+  day: z.string().regex(DAY_PATTERN, "must be YYYY-MM-DD"),
+  submitted: z.boolean(),
 });
 
 function validationMessage(error: z.ZodError): string {
@@ -822,6 +832,60 @@ async function putBlock(
   return Response.json({ block: toBlockView(updated) });
 }
 
+/**
+ * `GET /api/routines/submissions?from=YYYY-MM-DD&to=YYYY-MM-DD` — the
+ * per-occurrence submission rows the week grid needs in one read.
+ */
+async function getSubmissions(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const from = url.searchParams.get("from");
+  const to = url.searchParams.get("to");
+  if (
+    from === null ||
+    to === null ||
+    !DAY_PATTERN.test(from) ||
+    !DAY_PATTERN.test(to) ||
+    from > to
+  ) {
+    throw new HttpError(422, "from/to: must be YYYY-MM-DD with from <= to");
+  }
+  const submissions = await listBlockSubmissionsBetween(env, from, to);
+  return Response.json({ submissions });
+}
+
+/**
+ * `PUT /api/routines/:id/blocks/:blockId/submission` `{ day, submitted }` —
+ * marks one block occurrence done (green) or clears it. `day` is the calendar
+ * date of that occurrence, not the weekly template day.
+ */
+async function putSubmission(
+  request: Request,
+  env: Env,
+  routineId: string,
+  blockId: string,
+): Promise<Response> {
+  if ((await getRoutine(env, routineId)) === null) {
+    throw new HttpError(404, "routine not found");
+  }
+  const block = await getScheduleBlock(env, blockId);
+  if (block === null || block.routineId !== routineId) {
+    throw new HttpError(404, "block not found");
+  }
+  const parsed = submissionBodySchema.safeParse(await parseBody(request));
+  if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+  await setBlockSubmission(
+    env,
+    blockId,
+    parsed.data.day,
+    parsed.data.submitted,
+  );
+  return Response.json({
+    submission: parsed.data.submitted
+      ? { blockId, day: parsed.data.day }
+      : null,
+  });
+}
+
 // Route -----------------------------------------------------------------------
 
 /** Matches `/api/routines…` so the router can hand all four endpoints over. */
@@ -829,7 +893,10 @@ export const ROUTINES_PATH = /^\/api\/routines(\/|$)/;
 
 const GENERATE_PATH = /^\/api\/routines\/generate$/;
 const APPLY_WINDOW_PATH = /^\/api\/routines\/apply-window$/;
+const SUBMISSIONS_PATH = /^\/api\/routines\/submissions$/;
 const LATEST_PATH = /^\/api\/routines\/latest$/;
+const SUBMISSION_PUT_PATH =
+  /^\/api\/routines\/([^/]+)\/blocks\/([^/]+)\/submission$/;
 const BLOCK_PATCH_PATH = /^\/api\/routines\/([^/]+)\/blocks\/([^/]+)$/;
 const REGENERATE_PATH = /^\/api\/routines\/([^/]+)\/regenerate$/;
 const ACCEPT_PATH = /^\/api\/routines\/([^/]+)\/accept$/;
@@ -875,6 +942,9 @@ export async function handleRoutines(request: Request, env: Env): Promise<Respon
   const session = await requireAuth(contextFor(request, env));
 
   const { pathname } = new URL(request.url);
+  if (request.method === "GET" && SUBMISSIONS_PATH.test(pathname)) {
+    return getSubmissions(request, env);
+  }
   if (request.method === "GET" && LATEST_PATH.test(pathname)) {
     return getLatestRoutine(env);
   }
@@ -885,6 +955,10 @@ export async function handleRoutines(request: Request, env: Env): Promise<Respon
     }
   }
   if (request.method === "PUT") {
+    const submissionPut = SUBMISSION_PUT_PATH.exec(pathname);
+    if (submissionPut !== null) {
+      return putSubmission(request, env, submissionPut[1], submissionPut[2]);
+    }
     const blockPut = BLOCK_PATCH_PATH.exec(pathname);
     if (blockPut !== null) {
       return putBlock(request, env, session, blockPut[1], blockPut[2]);

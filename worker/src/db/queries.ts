@@ -1028,6 +1028,59 @@ export async function listScheduleBlocks(
   }));
 }
 
+// Block submissions (per-occurrence completion) ------------------------------
+
+export interface BlockSubmission {
+  blockId: string;
+  /** 'YYYY-MM-DD' local date of the occurrence. */
+  day: string;
+  createdAt: string;
+}
+
+/** Every submission whose occurrence date falls in `[from, to]`. */
+export async function listBlockSubmissionsBetween(
+  env: Env,
+  from: string,
+  to: string,
+): Promise<BlockSubmission[]> {
+  const rows = await env.DB.prepare(
+    `SELECT block_id, day, created_at FROM block_submissions
+     WHERE day >= ? AND day <= ?
+     ORDER BY day, block_id`,
+  )
+    .bind(from, to)
+    .all<{ block_id: string; day: string; created_at: string }>();
+  return rows.results.map((row) => ({
+    blockId: row.block_id,
+    day: row.day,
+    createdAt: row.created_at,
+  }));
+}
+
+/** Marks one block occurrence submitted (insert, idempotent) or clears it. */
+export async function setBlockSubmission(
+  env: Env,
+  blockId: string,
+  day: string,
+  submitted: boolean,
+): Promise<void> {
+  if (submitted) {
+    await env.DB.prepare(
+      `INSERT INTO block_submissions (block_id, day, created_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(block_id, day) DO NOTHING`,
+    )
+      .bind(blockId, day, new Date().toISOString())
+      .run();
+    return;
+  }
+  await env.DB.prepare(
+    "DELETE FROM block_submissions WHERE block_id = ? AND day = ?",
+  )
+    .bind(blockId, day)
+    .run();
+}
+
 // Whole-account wipe (Task 25) ------------------------------------------------
 
 /** Rows removed per table by `clearAllUserData` (the chat summary's numbers). */
@@ -1065,6 +1118,7 @@ export async function clearAllUserData(env: Env): Promise<ClearedDataCounts> {
     env.DB.prepare("DELETE FROM milestone_documents RETURNING rowid"),
     env.DB.prepare("DELETE FROM milestones RETURNING id"),
     env.DB.prepare("DELETE FROM replan_feedback RETURNING rowid"),
+    env.DB.prepare("DELETE FROM block_submissions RETURNING rowid"),
     env.DB.prepare("DELETE FROM schedule_blocks RETURNING id"),
     env.DB.prepare("DELETE FROM routines RETURNING id"),
     env.DB.prepare("DELETE FROM task_documents RETURNING id"),
@@ -1077,10 +1131,10 @@ export async function clearAllUserData(env: Env): Promise<ClearedDataCounts> {
     milestoneDocuments: count(0),
     milestones: count(1),
     feedback: count(2),
-    blocks: count(3),
-    routines: count(4),
-    documents: count(5),
-    tasks: count(6),
-    offtimes: count(7),
+    blocks: count(4),
+    routines: count(5),
+    documents: count(6),
+    tasks: count(7),
+    offtimes: count(8),
   };
 }

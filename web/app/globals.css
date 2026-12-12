@@ -161,6 +161,12 @@ html.light .theme-btn .i-moon{display:none}
 .panel{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);min-width:0}
 .panel h3{font-size:12px;line-height:16px;font-weight:600;padding:10px 12px 0}
 .panel .sub{padding:2px 12px 10px}
+.weekbar{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--border)}
+.weekbar b{font-size:12px;line-height:16px;font-weight:600}
+.weekbar-spacer{flex:1}
+.submit-row{display:flex;align-items:center;gap:10px}
+.submit-state{font-size:11px;line-height:16px;font-weight:600}
+.submit-state.done{color:var(--primary)}
 
 /* ---- week grid ---------------------------------------------------------- */
 .grid-wrap{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius)}
@@ -356,8 +362,9 @@ html.light .theme-btn .i-moon{display:none}
 .fields{display:flex;flex-direction:column;gap:10px}
 .field{display:flex;flex-direction:column;gap:4px}
 .field label{font-size:10px;line-height:14px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--muted-fg)}
-.field input,.field select{font-family:inherit;font-size:13px;line-height:18px;padding:6px 9px;background:var(--bg);border:1px solid var(--border-strong);border-radius:var(--radius);color:var(--fg);min-width:0}
-.field input:focus,.field select:focus{outline:0;border-color:var(--primary)}
+.field input,.field select,.field textarea{font-family:inherit;font-size:13px;line-height:18px;padding:6px 9px;background:var(--bg);border:1px solid var(--border-strong);border-radius:var(--radius);color:var(--fg);min-width:0}
+.field textarea{resize:vertical;min-height:54px}
+.field input:focus,.field select:focus,.field textarea:focus{outline:0;border-color:var(--primary)}
 .typepick{display:flex;gap:6px}
 .typepick button{flex:1;padding:6px 10px;border-radius:var(--radius);border:1px solid var(--border-strong);background:var(--bg);color:var(--muted-fg);font-size:12px;font-weight:600}
 .typepick button.on{background:var(--primary-tint);border-color:var(--primary);color:var(--primary)}

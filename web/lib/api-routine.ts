@@ -47,6 +47,36 @@ export interface SetBlockBody {
   endMinutes: number;
 }
 
+/** One completed block occurrence (block row + calendar date). */
+export interface BlockSubmission {
+  blockId: string;
+  day: string;
+  createdAt?: string;
+}
+
+export async function listBlockSubmissions(
+  fromISO: string,
+  toISO: string,
+): Promise<{ submissions: BlockSubmission[] }> {
+  return apiRequest<{ submissions: BlockSubmission[] }>(
+    "GET",
+    `/routines/submissions?from=${encodeURIComponent(fromISO)}&to=${encodeURIComponent(toISO)}`,
+  );
+}
+
+export async function setBlockSubmission(
+  routineId: string,
+  blockId: string,
+  day: string,
+  submitted: boolean,
+): Promise<{ submission: { blockId: string; day: string } | null }> {
+  return apiRequest<{ submission: { blockId: string; day: string } | null }>(
+    "PUT",
+    `/routines/${routineId}/blocks/${blockId}/submission`,
+    { day, submitted },
+  );
+}
+
 export interface GenerateRoutineResult {
   routineId: string | null;
   version: number | null;

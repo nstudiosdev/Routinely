@@ -26,12 +26,15 @@
 import { useEffect, useRef, useState } from "react";
 import {
   getLatestRoutine as defaultGetLatest,
+  listBlockSubmissions as defaultListSubmissions,
   patchBlock as defaultPatchBlock,
   setBlock as defaultSetBlock,
+  setBlockSubmission as defaultSetSubmission,
   type GenerateRoutineResult,
   type LatestRoutine,
   type PatchBlockBody,
 } from "../../lib/api-routine.ts";
+import { updateTask as defaultUpdateTask } from "../../lib/api-tasks.ts";
 import { ApiError } from "../../lib/api.ts";
 import {
   GRID_MINUTES,
@@ -51,8 +54,14 @@ import { daysFromRecurRule } from "../../lib/rrule.ts";
 import { listOfftimes as defaultListOfftimes } from "../../lib/api-offtimes.ts";
 import { listTasks as defaultListTasks } from "../../lib/api-tasks.ts";
 import { getSettings as defaultGetSettings } from "../../lib/api-settings.ts";
-import { listMilestonesRange as defaultListMilestonesRange } from "../../lib/api-milestones.ts";
-import { blockCompletion, weekStartISO, addDaysISO } from "../../lib/completion.ts";
+import {
+  blockCompletion,
+  dayISO,
+  dayOfMonth,
+  weekLabel,
+  weekStartISO,
+  addDaysISO,
+} from "../../lib/completion.ts";
 import DayColumn from "./DayColumn.tsx";
 import RoutineBlock from "./RoutineBlock.tsx";
 import BlockDialog from "./BlockDialog.tsx";
@@ -151,8 +160,10 @@ export interface RoutineGridSnapshot {
   bands: Record<number, Array<{ id: string; title: string; start: number; end: number }>>;
   /** The preset's schedulable window, clamped to the grid. */
   window: { start: number; end: number };
-  /** This week's milestones, used to colour blocks done/overdue. */
-  milestones: Array<{ taskId: string | null; day: string; done: boolean }>;
+  /** Sunday anchoring the displayed week, YYYY-MM-DD. */
+  weekStart: string;
+  /** Completed block occurrences for the displayed week. */
+  submissions: Array<{ blockId: string; day: string }>;
 }
 
 export interface RoutineGridDeps {
@@ -182,11 +193,21 @@ export interface RoutineGridDeps {
   getSettings?: () => Promise<{
     settings: { availableHoursStart: string; availableHoursEnd: string };
   }>;
-  listMilestones?: (
+  listSubmissions?: (
     fromISO: string,
     toISO: string,
+  ) => Promise<{ submissions: Array<{ blockId: string; day: string }> }>;
+  setSubmission?: (
+    routineId: string,
+    blockId: string,
+    day: string,
+    submitted: boolean,
+  ) => Promise<unknown>;
+  updateTask?: (
+    taskId: string,
+    patch: { title?: string; description?: string },
   ) => Promise<{
-    milestones: Array<{ taskId: string | null; day: string; done: boolean }>;
+    task: { id: string; title: string; description: string; type: string };
   }>;
   notify?: (snapshot: RoutineGridSnapshot) => void;
 }
@@ -205,7 +226,8 @@ export const INITIAL_SNAPSHOT: RoutineGridSnapshot = {
   tasks: {},
   bands: {},
   window: { start: DAY_START, end: DAY_END },
-  milestones: [],
+  weekStart: weekStartISO(),
+  submissions: [],
 };
 
 /** Zero-block headline — an empty draft is a degradation, never a clean week. */
@@ -297,7 +319,9 @@ function normalizeQuestions(
 
 export interface RoutineGridController {
   getSnapshot: () => RoutineGridSnapshot;
-  load: () => Promise<void>;
+  load: (weekStart?: string) => Promise<void>;
+  /** Re-anchor the grid to a different week and refetch its submissions. */
+  setWeek: (weekStart: string) => Promise<void>;
   /**
    * Manual reload — Task 6 calls this after chat `changes`. A manual refresh
    * also clears the Task 23 generation warning (it survives `load()` refetches
@@ -323,6 +347,17 @@ export interface RoutineGridController {
     startMinutes: number,
     endMinutes: number,
   ) => Promise<void>;
+  /** Mark/unmark one block occurrence (the dialog's Submit button). */
+  setSubmission: (
+    blockId: string,
+    day: string,
+    submitted: boolean,
+  ) => Promise<void>;
+  /** Edit a task's title/description from the block dialog. */
+  updateTask: (
+    taskId: string,
+    patch: { title?: string; description?: string },
+  ) => Promise<void>;
   showQuestions: (questions: LatestRoutinePayload["questions"]) => void;
 }
 
@@ -336,26 +371,22 @@ export function createRoutineGridController(
     deps.notify?.(next);
   }
 
-  async function load(): Promise<void> {
+  async function load(weekStart?: string): Promise<void> {
+    const anchored = weekStart ?? snapshot.weekStart;
     emit({ ...snapshot, status: "loading", banner: null, bannerStatus: null });
     try {
-      const [latest, taskPayload, offtimePayload, settingsPayload, milestonePayload] =
+      const [latest, taskPayload, offtimePayload, settingsPayload, submissionPayload] =
         await Promise.all([
           deps.getLatestRoutine(),
           deps.listTasks?.() ?? Promise.resolve({ tasks: [] }),
           deps.listOfftimes?.() ?? Promise.resolve({ fixedEvents: [] }),
           deps.getSettings?.() ?? Promise.resolve(undefined),
-          (() => {
-            const start = weekStartISO();
-            return (
-              deps.listMilestones?.(start, addDaysISO(start, 6)) ??
-              Promise.resolve({ milestones: [] })
-            );
-          })(),
+          deps.listSubmissions?.(anchored, addDaysISO(anchored, 6)) ??
+            Promise.resolve({ submissions: [] }),
         ]);
       const window = gridWindow(settingsPayload?.settings);
-      const milestones = milestonePayload.milestones;
-      const base = { ...snapshot, window, milestones };
+      const submissions = submissionPayload.submissions;
+      const base = { ...snapshot, window, submissions, weekStart: anchored };
       const tasks: RoutineGridSnapshot["tasks"] = {};
       for (const task of taskPayload.tasks) {
         tasks[task.id] = {
@@ -386,7 +417,8 @@ export function createRoutineGridController(
           tasks,
           bands,
           window,
-          milestones,
+          submissions,
+          weekStart: anchored,
         });
         return;
       }
@@ -584,6 +616,48 @@ export function createRoutineGridController(
     });
   }
 
+  async function setWeek(weekStart: string): Promise<void> {
+    await load(weekStart);
+  }
+
+  async function setSubmission(
+    blockId: string,
+    day: string,
+    submitted: boolean,
+  ): Promise<void> {
+    const routineId = snapshot.routineId;
+    if (routineId === null || deps.setSubmission === undefined) return;
+    await deps.setSubmission(routineId, blockId, day, submitted);
+    const rest = snapshot.submissions.filter(
+      (submission) => !(submission.blockId === blockId && submission.day === day),
+    );
+    emit({
+      ...snapshot,
+      submissions: submitted ? [...rest, { blockId, day }] : rest,
+      banner: null,
+      bannerStatus: null,
+    });
+  }
+
+  async function updateTask(
+    taskId: string,
+    patch: { title?: string; description?: string },
+  ): Promise<void> {
+    if (deps.updateTask === undefined) return;
+    const { task } = await deps.updateTask(taskId, patch);
+    emit({
+      ...snapshot,
+      tasks: {
+        ...snapshot.tasks,
+        [taskId]: {
+          title: task.title,
+          type: task.type === "obligation" ? "obligation" : "hobby",
+          description: task.description,
+        },
+      },
+    });
+  }
+
   function showQuestions(questions: LatestRoutinePayload["questions"]): void {
     emit({
       ...snapshot,
@@ -604,11 +678,14 @@ export function createRoutineGridController(
   return {
     getSnapshot: () => snapshot,
     load,
+    setWeek,
     refresh: manualRefresh,
     reportGeneration,
     moveBlock,
     resizeBlock,
     setBlock,
+    setSubmission,
+    updateTask,
     showQuestions,
   };
 }
@@ -676,7 +753,9 @@ export default function WeekGrid(): React.ReactElement {
       listTasks: defaultListTasks,
       listOfftimes: defaultListOfftimes,
       getSettings: defaultGetSettings,
-      listMilestones: defaultListMilestonesRange,
+      listSubmissions: defaultListSubmissions,
+      setSubmission: defaultSetSubmission,
+      updateTask: defaultUpdateTask,
       notify: (next) => setSnapshot(next),
     }),
   );
@@ -715,6 +794,19 @@ export default function WeekGrid(): React.ReactElement {
     selectedBlock?.taskId === null || selectedBlock?.taskId === undefined
       ? undefined
       : snapshot.tasks[selectedBlock.taskId];
+  const selectedDate =
+    selectedBlock === null ? null : dayISO(snapshot.weekStart, selectedBlock.day);
+  const selectedSubmitted =
+    selectedBlock !== null &&
+    selectedDate !== null &&
+    snapshot.submissions.some(
+      (submission) =>
+        submission.blockId === selectedBlock.id && submission.day === selectedDate,
+    );
+
+  function shiftWeek(days: number): void {
+    void controller.setWeek(addDaysISO(snapshot.weekStart, days));
+  }
 
   async function handleSetBlock(
     day: number,
@@ -740,13 +832,40 @@ export default function WeekGrid(): React.ReactElement {
 
   const today = new Date().getDay();
   const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
-  const showNow = nowMinutes >= 0 && nowMinutes <= 24 * 60;
-  const weekStart = weekStartISO();
+  const isCurrentWeek = snapshot.weekStart === weekStartISO();
+  const showNow = isCurrentWeek && nowMinutes >= 0 && nowMinutes <= 24 * 60;
   const weekMinutes = snapshot.blocks.reduce((sum, block) => sum + (block.end - block.start), 0);
 
   return (
     <div className="grid-wrap">
-      <div style={{ padding: "12px 14px 0" }}>
+      <div className="weekbar">
+        <button
+          className="btn ghost small"
+          type="button"
+          aria-label="Previous week"
+          onClick={() => shiftWeek(-7)}
+        >
+          ←
+        </button>
+        <b className="mono">{weekLabel(snapshot.weekStart)}</b>
+        <button
+          className="btn ghost small"
+          type="button"
+          aria-label="Next week"
+          onClick={() => shiftWeek(7)}
+        >
+          →
+        </button>
+        {isCurrentWeek ? null : (
+          <button
+            className="btn ghost small"
+            type="button"
+            onClick={() => void controller.setWeek(weekStartISO())}
+          >
+            This week
+          </button>
+        )}
+        <span className="weekbar-spacer" />
         <StatusChip status={snapshot.routineStatus} version={snapshot.version} />
       </div>
       {snapshot.banner ? (
@@ -827,7 +946,8 @@ export default function WeekGrid(): React.ReactElement {
                   displayIndex={index}
                   freeMinutes={stats.free}
                   busyRatio={stats.ratio}
-                  isToday={day === today}
+                  dateNumber={dayOfMonth(snapshot.weekStart, day)}
+                  isToday={isCurrentWeek && day === today}
                 />
               );
             })}
@@ -866,7 +986,7 @@ export default function WeekGrid(): React.ReactElement {
                   windowStart={snapshot.window.start}
                   windowEnd={snapshot.window.end}
                   draft={snapshot.routineStatus !== "active"}
-                  status={blockCompletion(block, snapshot.milestones, weekStart)}
+                  status={blockCompletion(block, snapshot.submissions, snapshot.weekStart)}
                   metrics={metrics}
                   columnDay={columnDay}
                   onMove={handleMove}
@@ -913,6 +1033,16 @@ export default function WeekGrid(): React.ReactElement {
           block={selectedBlock}
           task={selectedTask}
           dayWindow={snapshot.window}
+          date={selectedDate ?? snapshot.weekStart}
+          submitted={selectedSubmitted}
+          onToggleSubmission={(submitted) => {
+            if (selectedDate === null) return;
+            void controller.setSubmission(selectedBlock.id, selectedDate, submitted);
+          }}
+          onSaveTask={async (title, description) => {
+            if (selectedBlock.taskId === null) return;
+            await controller.updateTask(selectedBlock.taskId, { title, description });
+          }}
           onClose={() => setSelectedBlockId(null)}
           onSave={handleSetBlock}
         />

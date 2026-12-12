@@ -89,12 +89,14 @@ function Header({
   displayIndex,
   freeMinutes,
   busyRatio,
+  dateNumber,
   isToday,
 }: {
   day: number;
   displayIndex: number;
   freeMinutes: number;
   busyRatio: number;
+  dateNumber: number;
   isToday: boolean;
 }): React.ReactElement {
   const free = `${formatDurationCompact(freeMinutes)} free`;
@@ -103,7 +105,9 @@ function Header({
       className={`dayname${isToday ? " today" : ""}`}
       style={{ gridColumn: displayIndex + 2 }}
     >
-      <span className="d">{DAY_LABELS[day]?.slice(0, 3) ?? ""}</span>
+      <span className="d">
+        {DAY_LABELS[day]?.slice(0, 3) ?? ""} {dateNumber}
+      </span>
       <span className="free">{freeMinutes > 0 ? free : "full"}</span>
       <span className="load" aria-hidden="true">
         <i style={{ width: `${busyRatio}%` }} />

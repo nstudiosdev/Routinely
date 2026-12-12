@@ -4,20 +4,29 @@ import {
   addDaysISO,
   blockCompletion,
   blockEndDate,
+  dayOfMonth,
+  weekLabel,
   weekStartISO,
 } from "./completion.ts";
 
 // Saturday 12 December 2026, 10:01 local.
 const SAT = new Date(2026, 11, 12, 10, 1, 0);
 
-describe("weekStartISO", () => {
-  it("returns the Sunday of the current week", () => {
+describe("week dates", () => {
+  it("finds the Sunday of the current week", () => {
     expect(weekStartISO(SAT)).toBe("2026-12-06");
   });
 
   it("adds days across a month boundary", () => {
     expect(addDaysISO("2026-12-06", 6)).toBe("2026-12-12");
     expect(addDaysISO("2026-12-31", 1)).toBe("2027-01-01");
+  });
+
+  it("labels the week and each column date", () => {
+    expect(weekLabel("2026-12-06")).toBe("Dec 6 to Dec 12, 2026");
+    expect(dayOfMonth("2026-12-06", 0)).toBe(6);
+    expect(dayOfMonth("2026-12-06", 6)).toBe(12);
+    expect(dayOfMonth("2026-12-31", 1)).toBe(1); // Jan 1, 2027
   });
 
   it("builds an end Date, including 24:00", () => {
@@ -31,62 +40,35 @@ describe("weekStartISO", () => {
 
 describe("blockCompletion", () => {
   const weekStart = "2026-12-06";
-  // Saturday is day 6. A 09:00-10:00 block ended before SAT 10:00.
-  const pastBlock = { taskId: "task-1", day: 6, end: 10 * 60 };
-  const futureBlock = { taskId: "task-1", day: 6, end: 11 * 60 };
+  // Saturday is day 6. A 09:00-10:00 block ended before SAT 10:01.
+  const pastBlock = { id: "block-1", day: 6, end: 10 * 60 };
+  const futureBlock = { id: "block-1", day: 6, end: 11 * 60 };
 
-  it("is neutral without a task or without milestones", () => {
-    expect(
-      blockCompletion({ ...pastBlock, taskId: null }, [], weekStart, SAT),
-    ).toBeNull();
-    expect(blockCompletion(pastBlock, [], weekStart, SAT)).toBeNull();
-    // A milestone for another day does not count.
+  it("is green when this occurrence has a submission", () => {
     expect(
       blockCompletion(
         pastBlock,
-        [{ taskId: "task-1", day: "2026-12-05", done: false }],
-        weekStart,
-        SAT,
-      ),
-    ).toBeNull();
-  });
-
-  it("is green when every milestone of that task/day is done", () => {
-    expect(
-      blockCompletion(
-        pastBlock,
-        [
-          { taskId: "task-1", day: "2026-12-12", done: true },
-          { taskId: "task-1", day: "2026-12-12", done: true },
-        ],
+        [{ blockId: "block-1", day: "2026-12-12" }],
         weekStart,
         SAT,
       ),
     ).toBe("done");
-  });
-
-  it("is red when the end has passed and something is still open", () => {
+    // A submission for another date does not count.
     expect(
       blockCompletion(
         pastBlock,
-        [
-          { taskId: "task-1", day: "2026-12-12", done: true },
-          { taskId: "task-1", day: "2026-12-12", done: false },
-        ],
+        [{ blockId: "block-1", day: "2026-12-05" }],
         weekStart,
         SAT,
       ),
     ).toBe("overdue");
   });
 
+  it("is red when the end has passed with no submission", () => {
+    expect(blockCompletion(pastBlock, [], weekStart, SAT)).toBe("overdue");
+  });
+
   it("stays neutral before the block ends", () => {
-    expect(
-      blockCompletion(
-        futureBlock,
-        [{ taskId: "task-1", day: "2026-12-12", done: false }],
-        weekStart,
-        SAT,
-      ),
-    ).toBeNull();
+    expect(blockCompletion(futureBlock, [], weekStart, SAT)).toBeNull();
   });
 });

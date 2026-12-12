@@ -1,20 +1,24 @@
-// Completion status for a routine block, derived from the day's milestones.
+// Week dates and per-occurrence completion.
 //
-// A block's "submission" is the Daily milestone tick (the proof surface). When
-// every milestone for the block's task on that calendar date is done, the
-// block is green. When the block's end has passed and at least one milestone
-// is still open, it is red. A task with no milestones on that date has nothing
-// to submit, so it stays neutral rather than turning red un-cleara-bly.
+// The routine is a weekly template, so the grid is anchored to a real week
+// (Sunday first). Every block occurrence gets a calendar date; completion is
+// stored per (block, date) in `block_submissions`, so the same template row
+// can be done this week and open next week.
 //
-// The routine is a weekly template; the grid maps day 0-6 onto the CURRENT
-// week (Sunday first), which is the only date anchor the app has.
+// Rules:
+//  - submitted for that block/date            -> "done" (green)
+//  - not submitted and the block's end passed  -> "overdue" (red)
+//  - otherwise                                 -> null (neutral)
+//
+// This is independent of the Daily milestones: the block dialog's Submit
+// button is the direct action, so a task with no milestones can still be
+// submitted (and an unsubmitted past block is visibly late).
 
 export type CompletionStatus = "done" | "overdue" | null;
 
-export interface CompletionMilestone {
-  taskId: string | null;
+export interface CompletionSubmission {
+  blockId: string;
   day: string;
-  done: boolean;
 }
 
 function isoDate(date: Date): string {
@@ -36,31 +40,71 @@ export function addDaysISO(iso: string, days: number): string {
   return isoDate(date);
 }
 
+/** The calendar date of one grid day in the anchored week. */
+export function dayISO(weekStart: string, day: number): string {
+  return addDaysISO(weekStart, day);
+}
+
 /** End-of-block Date on the block's calendar date. `end` may be 1440 (24:00). */
 export function blockEndDate(
   weekStart: string,
   day: number,
   endMinutes: number,
 ): Date {
-  const date = new Date(`${addDaysISO(weekStart, day)}T00:00:00`);
+  const date = new Date(`${dayISO(weekStart, day)}T00:00:00`);
   date.setHours(Math.floor(endMinutes / 60), endMinutes % 60, 0, 0);
   return date;
 }
 
 export function blockCompletion(
-  block: { taskId: string | null; day: number; end: number },
-  milestones: CompletionMilestone[],
+  block: { id: string; day: number; end: number },
+  submissions: CompletionSubmission[],
   weekStart: string,
   now: Date = new Date(),
 ): CompletionStatus {
-  if (block.taskId === null) return null;
-  const date = addDaysISO(weekStart, block.day);
-  const rows = milestones.filter(
-    (milestone) => milestone.taskId === block.taskId && milestone.day === date,
-  );
-  if (rows.length === 0) return null;
-  if (rows.every((milestone) => milestone.done)) return "done";
+  const date = dayISO(weekStart, block.day);
+  if (
+    submissions.some(
+      (submission) => submission.blockId === block.id && submission.day === date,
+    )
+  ) {
+    return "done";
+  }
   return blockEndDate(weekStart, block.day, block.end).getTime() < now.getTime()
     ? "overdue"
     : null;
+}
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+/** "Dec 6 to Dec 12, 2026" for the week navigator. */
+export function weekLabel(weekStart: string): string {
+  const start = new Date(`${weekStart}T00:00:00`);
+  const end = new Date(`${addDaysISO(weekStart, 6)}T00:00:00`);
+  return `${MONTHS[start.getMonth()]} ${start.getDate()} to ${MONTHS[end.getMonth()]} ${end.getDate()}, ${end.getFullYear()}`;
+}
+
+/** "Sat 12 Dec" for the block dialog's occurrence date. */
+export function dateLabel(iso: string): string {
+  const date = new Date(`${iso}T00:00:00`);
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+  return `${days[date.getDay()]} ${date.getDate()} ${MONTHS[date.getMonth()]}`;
+}
+
+/** Day-of-month for one grid column ("7" for Dec 7). */
+export function dayOfMonth(weekStart: string, day: number): number {
+  return new Date(`${dayISO(weekStart, day)}T00:00:00`).getDate();
 }
