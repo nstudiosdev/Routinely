@@ -235,10 +235,17 @@ function rhythmRules(settings: Record<string, unknown>): string[] {
 
   const lines: string[] = [];
   if (sleepStart !== "" && sleepEnd !== "") {
-    lines.push(
-      `- Protected sleep window: ${sleepStart} to ${sleepEnd}. Never place a block inside it.`,
-    );
     const bed = parseHHMM(sleepStart);
+    const wake = parseHHMM(sleepEnd);
+    const hours =
+      bed !== null && wake !== null
+        ? Math.round((((wake - bed + 1440) % 1440) / 60) * 10) / 10
+        : null;
+    lines.push(
+      `- Protected sleep window: ${sleepStart} to ${sleepEnd}${
+        hours !== null && hours > 0 ? ` (${hours} h)` : ""
+      }. Never place a block inside it.`,
+    );
     if (bed !== null) {
       const windDown = (bed - 60 + 1440) % 1440;
       lines.push(
@@ -258,6 +265,11 @@ function rhythmRules(settings: Record<string, unknown>): string[] {
         : `a ${chronotype.replace("_", " ")} aged ${age}`;
     lines.push(
       `- The user is ${who}. Respect the wake and sleep times; do not schedule "catch-up" work at the cost of sleep.`,
+    );
+  }
+  if (age !== null && age >= 13 && age <= 17) {
+    lines.push(
+      `- Teenage sleep need is high (about 9 h). A 20-minute nap between 13:00 and 15:00 is fine, but never schedule one later or longer.`,
     );
   }
   return lines;

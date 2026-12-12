@@ -16,6 +16,7 @@ import {
   deriveCustom,
   derivePreset,
   formatClock,
+  formatHours,
   planToSettings,
   type Chronotype,
   type RhythmPlan,
@@ -34,6 +35,10 @@ const CHRONOTYPES: Chronotype[] = ["early_bird", "night_owl", "custom"];
 function PlanPreview({ plan }: { plan: RhythmPlan }): React.ReactElement {
   return (
     <div className="plan" aria-label="Derived windows">
+      <div>
+        <span className="k">Sleep need</span>
+        <span className="v">{formatHours(plan.sleepNeed)}</span>
+      </div>
       <div>
         <span className="k">Wake</span>
         <span className="v">{formatClock(plan.wake)}</span>
@@ -62,6 +67,14 @@ function PlanPreview({ plan }: { plan: RhythmPlan }): React.ReactElement {
         <span className="k">Wind down</span>
         <span className="v">{formatClock(plan.windDownStart)}</span>
       </div>
+      {plan.napStart !== null ? (
+        <div>
+          <span className="k">Optional nap</span>
+          <span className="v">
+            {formatClock(plan.napStart)} to {formatClock(plan.napEnd ?? plan.napStart + 20)}
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -148,8 +161,8 @@ export default function ProfileSetup({
       <h3>{title}</h3>
       {compact ? null : (
         <div className="sub">
-          Two inputs set your sleep, focus and scheduling windows. The routine
-          never schedules over sleep.
+          Age sets how much sleep you need and how early your body clock runs.
+          The routine never schedules over sleep.
         </div>
       )}
       <div className="setup">
