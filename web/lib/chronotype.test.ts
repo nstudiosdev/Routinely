@@ -145,8 +145,9 @@ describe("deriveFlexible (Custom)", () => {
     expect(plan.peakEnd).toBeNull();
     expect(plan.caffeineCutoff).toBeNull();
     expect(plan.windDownStart).toBeNull();
-    expect(minutesToHHMM(plan.availableStart)).toBe("07:00");
-    expect(minutesToHHMM(plan.availableEnd)).toBe("23:00");
+    // The whole 24-hour board is schedulable.
+    expect(plan.availableStart).toBe(0);
+    expect(plan.availableEnd).toBe(24 * 60);
     expect(formatHours(plan.sleepNeed)).toBe("8 h");
   });
 
@@ -198,8 +199,8 @@ describe("planToSettings", () => {
       sleepEnd: null,
       peakStart: null,
       peakEnd: null,
-      availableHoursStart: "07:00",
-      availableHoursEnd: "23:00",
+      availableHoursStart: "00:00",
+      availableHoursEnd: "24:00",
     });
   });
 });

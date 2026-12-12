@@ -10,7 +10,11 @@ import type { RoutineBlock as RoutineBlockModel } from "../../lib/api-routine.ts
 import {
   applyDrag,
   clampResize,
+  DAY_END,
+  DAY_START,
+  formatDuration,
   snap15,
+  type DayWindow,
   type ResizeEdge,
   type Span,
 } from "../../lib/slots.ts";
@@ -19,6 +23,8 @@ import type { GridMetrics } from "./WeekGrid.tsx";
 export interface BlockCallbacks {
   onMove: (blockId: string, day: number, startMinutes: number) => void;
   onResize: (blockId: string, edge: ResizeEdge, proposedMinutes: number) => void;
+  /** A click without a drag opens the block detail dialog. */
+  onSelect?: (blockId: string) => void;
 }
 
 export interface RoutineBlockProps extends BlockCallbacks {
@@ -27,6 +33,9 @@ export interface RoutineBlockProps extends BlockCallbacks {
   task?: { title: string; type: "obligation" | "hobby" } | null;
   displayIndex: number;
   occupants: Span[];
+  /** The preset's schedulable window; drags and resizes clamp to it. */
+  windowStart?: number;
+  windowEnd?: number;
   draft: boolean;
   metrics: GridMetrics;
   columnDay: (displayIndex: number) => number;
@@ -66,19 +75,26 @@ export default function RoutineBlock({
   task,
   displayIndex,
   occupants,
+  windowStart = DAY_START,
+  windowEnd = DAY_END,
   draft,
   metrics,
   columnDay,
   onMove,
   onResize,
+  onSelect,
 }: RoutineBlockProps): React.ReactElement {
   const [preview, setPreview] = useState<{ day: number; start: number; end: number } | null>(null);
   const [mode, setMode] = useState<"idle" | "drag" | "resize">("idle");
+  const window: DayWindow = { start: windowStart, end: windowEnd };
   const gesture = useRef<{
     mode: "drag" | "resize";
     edge: ResizeEdge;
     origin: { day: number; start: number; end: number };
     displayIndex: number;
+    clientX: number;
+    clientY: number;
+    moved: boolean;
   } | null>(null);
 
   const shown = preview ?? { day: block.day, start: block.start, end: block.end };
@@ -96,6 +112,9 @@ export default function RoutineBlock({
       edge,
       origin: { day: block.day, start: block.start, end: block.end },
       displayIndex,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      moved: false,
     };
     setMode(nextMode);
     event.preventDefault();
@@ -105,6 +124,12 @@ export default function RoutineBlock({
   function onPointerMove(event: React.PointerEvent<HTMLElement>): void {
     const current = gesture.current;
     if (!current) return;
+    if (
+      Math.abs(event.clientX - current.clientX) > 3 ||
+      Math.abs(event.clientY - current.clientY) > 3
+    ) {
+      current.moved = true;
+    }
     if (current.mode === "drag") {
       const targetDay = columnDay(metrics.columnIndexAt(event.clientX));
       const start = snap15(metrics.toMinutes(event.clientY) - duration / 2);
@@ -112,6 +137,7 @@ export default function RoutineBlock({
         { day: current.origin.day, start: current.origin.start, duration },
         start - current.origin.start,
         targetDay - current.origin.day,
+        window,
       );
       setPreview({ day, start: clamped, end: clamped + duration });
     } else {
@@ -121,6 +147,7 @@ export default function RoutineBlock({
         proposed,
         occupants,
         { start: current.origin.start, end: current.origin.end },
+        window,
       );
       setPreview(
         current.edge === "start"
@@ -136,6 +163,13 @@ export default function RoutineBlock({
     gesture.current = null;
     setMode("idle");
     if (!current) return;
+    if (current.mode === "drag" && !current.moved) {
+      // A click, not a drag: open the detail dialog instead of persisting a
+      // no-op move.
+      setPreview(null);
+      onSelect?.(block.id);
+      return;
+    }
     const finalPreview = preview;
     // The preview state may lag the last move event by a frame; recompute the
     // commit from this event so the persisted slot matches the pointer.
@@ -146,6 +180,7 @@ export default function RoutineBlock({
         { day: current.origin.day, start: current.origin.start, duration },
         start - current.origin.start,
         targetDay - current.origin.day,
+        window,
       );
       setPreview(null);
       onMove(block.id, day, clamped);
@@ -164,8 +199,7 @@ export default function RoutineBlock({
     : KIND_CLASS[block.kind];
   const label = task?.title ?? (block.kind === "fixed" ? "Fixed block" : "Block");
   const shownDuration = Math.max(shown.end - shown.start, 15);
-  const durationLabel =
-    shownDuration >= 60 ? `${+(shownDuration / 60).toFixed(1)} h` : `${shownDuration} min`;
+  const durationLabel = formatDuration(shownDuration);
   const sizeClass = shownDuration >= 90 ? " tall" : shownDuration <= 30 ? " short" : "";
   const className = `block ${taskClass}${sizeClass}${draft ? " draft" : ""}${
     mode === "drag" ? " dragging" : ""

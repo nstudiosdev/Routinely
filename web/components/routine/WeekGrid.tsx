@@ -27,6 +27,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   getLatestRoutine as defaultGetLatest,
   patchBlock as defaultPatchBlock,
+  setBlock as defaultSetBlock,
   type GenerateRoutineResult,
   type LatestRoutine,
   type PatchBlockBody,
@@ -40,6 +41,7 @@ import {
   applyDrag,
   clampResize,
   clampToDay,
+  formatDuration,
   snap15,
   type ResizeEdge,
   type Span,
@@ -50,6 +52,7 @@ import { listOfftimes as defaultListOfftimes } from "../../lib/api-offtimes.ts";
 import { listTasks as defaultListTasks } from "../../lib/api-tasks.ts";
 import { getSettings as defaultGetSettings } from "../../lib/api-settings.ts";
 import DayColumn from "./DayColumn.tsx";
+import BlockDialog from "./BlockDialog.tsx";
 import GenerateCTA from "./GenerateCTA.tsx";
 import QuestionsPanel from "./QuestionsPanel.tsx";
 import StatusChip from "./StatusChip.tsx";
@@ -62,8 +65,9 @@ function minutesOf(hhmm: string): number {
 }
 
 /**
- * The preset's available-hours window, clamped to the grid. Unset or invalid
- * edges fall back to the full 07:00-23:00 grid, exactly like the worker.
+ * The preset's available-hours window, clamped to the 24-hour board. Unset or
+ * invalid edges fall back to the default 07:00-23:00 window. Custom opens the
+ * whole board (00:00-24:00), which is why "24:00" is a valid end edge.
  */
 function gridWindow(
   settings: { availableHoursStart: string; availableHoursEnd: string } | undefined,
@@ -71,13 +75,18 @@ function gridWindow(
   if (settings === undefined) return { start: DAY_START, end: DAY_END };
   const parse = (value: string): number | null => {
     const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
-    return match === null ? null : Number(match[1]) * 60 + Number(match[2]);
+    if (match === null) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (hours === 24 && minutes === 0) return 24 * 60;
+    if (hours > 23 || minutes > 59) return null;
+    return hours * 60 + minutes;
   };
   const rawStart = parse(settings.availableHoursStart);
   const rawEnd = parse(settings.availableHoursEnd);
-  const start = rawStart !== null ? Math.max(DAY_START, rawStart) : DAY_START;
-  const end = rawEnd !== null ? Math.min(DAY_END, rawEnd) : DAY_END;
-  return end - start >= GRID_MINUTES
+  const start = rawStart ?? DAY_START;
+  const end = rawEnd ?? DAY_END;
+  return end > start
     ? { start, end }
     : { start: DAY_START, end: DAY_END };
 }
@@ -131,7 +140,10 @@ export interface RoutineGridSnapshot {
    */
   violationBanner: string | null;
   /** Task lookup for block labels/types (title + obligation/hobby). */
-  tasks: Record<string, { title: string; type: "obligation" | "hobby" }>;
+  tasks: Record<
+    string,
+    { title: string; type: "obligation" | "hobby"; description: string }
+  >;
   /** Off-time bands per day number (0 = Sunday). */
   bands: Record<number, Array<{ id: string; title: string; start: number; end: number }>>;
   /** The preset's schedulable window, clamped to the grid. */
@@ -145,7 +157,14 @@ export interface RoutineGridDeps {
     blockId: string,
     body: PatchBlockBody,
   ) => Promise<{ block: RoutineBlockView }>;
-  listTasks?: () => Promise<{ tasks: Array<{ id: string; title: string; type: string }> }>;
+  setBlock?: (
+    routineId: string,
+    blockId: string,
+    body: { day: number; startMinutes: number; endMinutes: number },
+  ) => Promise<{ block: RoutineBlockView }>;
+  listTasks?: () => Promise<{
+    tasks: Array<{ id: string; title: string; type: string; description: string }>;
+  }>;
   listOfftimes?: () => Promise<{
     fixedEvents: Array<{
       id: string;
@@ -285,6 +304,13 @@ export interface RoutineGridController {
     edge: ResizeEdge,
     proposedMinutes: number,
   ) => Promise<void>;
+  /** Exact placement from the block dialog (minute precision). */
+  setBlock: (
+    blockId: string,
+    day: number,
+    startMinutes: number,
+    endMinutes: number,
+  ) => Promise<void>;
   showQuestions: (questions: LatestRoutinePayload["questions"]) => void;
 }
 
@@ -315,6 +341,7 @@ export function createRoutineGridController(
         tasks[task.id] = {
           title: task.title,
           type: task.type === "obligation" ? "obligation" : "hobby",
+          description: task.description,
         };
       }
       const bands: RoutineGridSnapshot["bands"] = {};
@@ -474,7 +501,7 @@ export function createRoutineGridController(
     if (!current || snapshot.routineId === null) return;
     const targetDay = Math.min(Math.max(Math.round(day), 0), 6);
     const duration = Math.max(current.end - current.start, GRID_MINUTES);
-    const targetStart = clampToDay(snap15(startMinutes), duration);
+    const targetStart = clampToDay(snap15(startMinutes), duration, snapshot.window);
     await persistOptimistic(
       blockId,
       (block) => ({ ...block, day: targetDay, start: targetStart, end: targetStart + duration }),
@@ -497,6 +524,7 @@ export function createRoutineGridController(
       proposedMinutes,
       occupants,
       { start: current.start, end: current.end },
+      snapshot.window,
     );
     if (edge === "start") {
       await persistOptimistic(
@@ -511,6 +539,28 @@ export function createRoutineGridController(
         { endMinutes: clamped },
       );
     }
+  }
+
+  async function setBlock(
+    blockId: string,
+    day: number,
+    startMinutes: number,
+    endMinutes: number,
+  ): Promise<void> {
+    const routineId = snapshot.routineId;
+    if (routineId === null) return;
+    if (deps.setBlock === undefined) return;
+    const { block } = await deps.setBlock(routineId, blockId, {
+      day,
+      startMinutes,
+      endMinutes,
+    });
+    emit({
+      ...snapshot,
+      blocks: snapshot.blocks.map((row) => (row.id === blockId ? block : row)),
+      banner: null,
+      bannerStatus: null,
+    });
   }
 
   function showQuestions(questions: LatestRoutinePayload["questions"]): void {
@@ -537,6 +587,7 @@ export function createRoutineGridController(
     reportGeneration,
     moveBlock,
     resizeBlock,
+    setBlock,
     showQuestions,
   };
 }
@@ -595,10 +646,12 @@ export default function WeekGrid(): React.ReactElement {
   });
   const gridRef = useRef<HTMLDivElement | null>(null);
   const metrics = useGridMetrics(gridRef);
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [controller] = useState<RoutineGridController>(() =>
     createRoutineGridController({
       getLatestRoutine: defaultGetLatest,
       patchBlock: defaultPatchBlock,
+      setBlock: defaultSetBlock,
       listTasks: defaultListTasks,
       listOfftimes: defaultListOfftimes,
       getSettings: defaultGetSettings,
@@ -630,6 +683,25 @@ export default function WeekGrid(): React.ReactElement {
 
   function handleResize(blockId: string, edge: ResizeEdge, proposed: number): void {
     void controller.resizeBlock(blockId, edge, proposed);
+  }
+
+  const selectedBlock =
+    selectedBlockId === null
+      ? null
+      : snapshot.blocks.find((block) => block.id === selectedBlockId) ?? null;
+  const selectedTask =
+    selectedBlock?.taskId === null || selectedBlock?.taskId === undefined
+      ? undefined
+      : snapshot.tasks[selectedBlock.taskId];
+
+  async function handleSetBlock(
+    day: number,
+    startMinutes: number,
+    endMinutes: number,
+  ): Promise<void> {
+    if (selectedBlock === null) return;
+    await controller.setBlock(selectedBlock.id, day, startMinutes, endMinutes);
+    setSelectedBlockId(null);
   }
 
   // Per-day capacity for the column headers (window minus off-times and blocks).
@@ -760,6 +832,7 @@ export default function WeekGrid(): React.ReactElement {
                 columnDay={columnDay}
                 onMove={handleMove}
                 onResize={handleResize}
+                onSelect={setSelectedBlockId}
               />
             ))}
             {showNow ? (
@@ -792,9 +865,18 @@ export default function WeekGrid(): React.ReactElement {
           Off-time bands cannot be scheduled over.
         </span>
         <span className="mono">
-          {snapshot.blocks.length} blocks, {+(weekMinutes / 60).toFixed(1)} h scheduled
+          {snapshot.blocks.length} blocks, {formatDuration(weekMinutes)} scheduled
         </span>
       </div>
+      {selectedBlock !== null ? (
+        <BlockDialog
+          block={selectedBlock}
+          task={selectedTask}
+          dayWindow={snapshot.window}
+          onClose={() => setSelectedBlockId(null)}
+          onSave={handleSetBlock}
+        />
+      ) : null}
     </div>
   );
 }

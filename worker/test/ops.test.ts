@@ -1,7 +1,7 @@
 import { type D1Migration, applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Env } from "../src/env";
-import { moveBlock, resizeBlock } from "../src/ai/ops";
+import { moveBlock, resizeBlock, setBlock } from "../src/ai/ops";
 import { HttpError } from "../src/middleware/auth";
 import {
   type NewScheduleBlock,
@@ -235,5 +235,45 @@ describe("resizeBlock — deterministic resize rules", () => {
       start_time: "07:00",
       end_time: "23:00",
     });
+  });
+});
+
+describe("per-user window (presets vs Custom)", () => {
+  const fullDay = { start: 0, end: 24 * 60 };
+  const lateWake = { start: 9 * 60 + 45, end: 23 * 60 };
+
+  it("a fixed preset clamps a move into its waking window", async () => {
+    await seedFixture();
+    const placement = await moveBlock(dbEnv, A, 1, 7 * 60, lateWake);
+    // 09:45 is the first free slot at/after the window start.
+    expect(placement).toEqual({ day: 1, startMinutes: 9 * 60 + 45 });
+  });
+
+  it("Custom opens overnight placement (02:00)", async () => {
+    await seedFixture();
+    const placement = await moveBlock(dbEnv, E, 2, 2 * 60, fullDay);
+    expect(placement).toEqual({ day: 2, startMinutes: 120 });
+  });
+
+  it("setBlock keeps exact minutes (10:02 to 11:04)", async () => {
+    await seedFixture();
+    const placement = await setBlock(dbEnv, A, 1, 10 * 60 + 2, 11 * 60 + 4, fullDay);
+    expect(placement).toEqual({ day: 1, startMinutes: 602, endMinutes: 664 });
+    expect(await readBlock(A)).toEqual({
+      day_of_week: 1,
+      start_time: "10:02",
+      end_time: "11:04",
+    });
+  });
+
+  it("setBlock rejects the sleep window and overlaps with 422", async () => {
+    await seedFixture();
+    await expect(
+      setBlock(dbEnv, A, 1, 7 * 60, 8 * 60, lateWake),
+    ).rejects.toMatchObject({ status: 422 });
+    // B is Mon 13:00-14:00.
+    await expect(
+      setBlock(dbEnv, A, 1, 13 * 60 + 30, 14 * 60 + 30, fullDay),
+    ).rejects.toMatchObject({ status: 422 });
   });
 });

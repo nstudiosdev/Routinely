@@ -15,6 +15,15 @@ export const DAY_END = 23 * 60;
 /** Grid bounds `[start, end)` in minutes from midnight. */
 export const DAY_BOUNDS = [DAY_START, DAY_END] as const;
 
+/** A schedulable window; the preset narrows it, Custom opens it to the day. */
+export interface DayWindow {
+  start: number;
+  end: number;
+}
+
+/** The default window used when a caller has no preset (07:00-23:00). */
+export const DAY_WINDOW: DayWindow = { start: DAY_START, end: DAY_END };
+
 /** 15-minute grid step everywhere (grid, drag, resize, forms). */
 export const GRID_MINUTES = 15;
 
@@ -41,17 +50,34 @@ export function snap15(minutes: number): number {
   return Math.ceil(minutes / GRID_MINUTES) * GRID_MINUTES;
 }
 
+/** Minutes → "45 min", "2 h", "1 h 20 min". Never decimal hours. */
+export function formatDuration(minutes: number): string {
+  const total = Math.max(0, Math.round(minutes));
+  const hours = Math.floor(total / 60);
+  const rest = total % 60;
+  if (hours === 0) return `${rest} min`;
+  if (rest === 0) return `${hours} h`;
+  return `${hours} h ${rest} min`;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
 /**
- * Clamps a drop/resize target into the day window while keeping `duration`
- * minutes fitting: `DAY_START ≤ start ≤ DAY_END − duration`.
+ * Clamps a drop/resize target into the window while keeping `duration`
+ * minutes fitting: `window.start ≤ start ≤ window.end − duration`.
  */
-export function clampToDay(minutes: number, duration: number): number {
-  const latest = Math.max(DAY_START, DAY_END - Math.max(duration, GRID_MINUTES));
-  return clamp(snap15(minutes), DAY_START, latest);
+export function clampToDay(
+  minutes: number,
+  duration: number,
+  window: DayWindow = DAY_WINDOW,
+): number {
+  const latest = Math.max(
+    window.start,
+    window.end - Math.max(duration, GRID_MINUTES),
+  );
+  return clamp(snap15(minutes), window.start, latest);
 }
 
 /**
@@ -85,10 +111,11 @@ export function clampResize(
   proposed: number,
   occupants: Span[],
   current: Span,
+  window: DayWindow = DAY_WINDOW,
 ): number {
   const overlaps = (a: Span, b: Span): boolean => a.start < b.end && b.start < a.end;
   if (edge === "start") {
-    let s = clamp(snap15(proposed), DAY_START, DAY_END - GRID_MINUTES);
+    let s = clamp(snap15(proposed), window.start, window.end - GRID_MINUTES);
     if (s < current.start) {
       const regionEnd = Math.min(current.end, current.start);
       const blockers = occupants.filter((span) => overlaps({ start: s, end: regionEnd }, span));
@@ -98,7 +125,7 @@ export function clampResize(
     }
     return Math.min(s, current.end - GRID_MINUTES);
   }
-  let e = clamp(snap15(proposed), DAY_START, DAY_END);
+  let e = clamp(snap15(proposed), window.start, window.end);
   if (e > current.end) {
     const blockers = occupants.filter((span) =>
       overlaps({ start: Math.max(current.start, current.end), end: e }, span),
@@ -124,7 +151,11 @@ export function applyDrag(
   origin: { day: number; start: number; duration: number },
   deltaMinutes: number,
   deltaDays: number,
+  window: DayWindow = DAY_WINDOW,
 ): { day: number; start: number } {
   const day = clamp(Math.round(origin.day + deltaDays), 0, 6);
-  return { day, start: clampToDay(origin.start + deltaMinutes, origin.duration) };
+  return {
+    day,
+    start: clampToDay(origin.start + deltaMinutes, origin.duration, window),
+  };
 }

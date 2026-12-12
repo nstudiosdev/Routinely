@@ -41,6 +41,12 @@ export type ResizeBlockBody = { startMinutes?: number; endMinutes?: number };
 
 export type PatchBlockBody = MoveBlockBody | ResizeBlockBody;
 
+export interface SetBlockBody {
+  day: number;
+  startMinutes: number;
+  endMinutes: number;
+}
+
 export interface GenerateRoutineResult {
   routineId: string | null;
   version: number | null;
@@ -85,6 +91,22 @@ export async function patchBlock(
 ): Promise<{ block: RoutineBlock }> {
   return apiRequest<{ block: RoutineBlock }>(
     "PATCH",
+    `/routines/${routineId}/blocks/${blockId}`,
+    body,
+  );
+}
+
+/**
+ * Exact placement from the block detail dialog: minute precision, validated
+ * against the current window and the no-overlap rule on the worker.
+ */
+export async function setBlock(
+  routineId: string,
+  blockId: string,
+  body: SetBlockBody,
+): Promise<{ block: RoutineBlock }> {
+  return apiRequest<{ block: RoutineBlock }>(
+    "PUT",
     `/routines/${routineId}/blocks/${blockId}`,
     body,
   );

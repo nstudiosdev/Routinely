@@ -189,6 +189,7 @@ html.light .theme-btn .i-moon{display:none}
   overflow:hidden;position:relative;z-index:2;cursor:grab;user-select:none;background:var(--card);
 }
 .block:hover{border-color:var(--muted-fg);background:var(--card-hover)}
+.block{transition:background-color .12s ease,border-color .12s ease,color .12s ease}
 .block .n{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .block.tall .n{-webkit-line-clamp:2}
 .block .t{display:block;font-family:'Geist Mono',monospace;font-variant-numeric:tabular-nums;font-weight:400;font-size:10px;line-height:13px;color:var(--muted-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -316,7 +317,7 @@ html.light .theme-btn .i-moon{display:none}
 .chat-dots{display:inline-block;animation:dots 1.2s steps(3) infinite}
 @keyframes caret{50%{opacity:0}}
 @keyframes dots{0%{content:"."}}
-@media (prefers-reduced-motion:reduce){.chat-caret,.chat-dots{animation:none}}
+@media (prefers-reduced-motion:reduce){.chat-caret,.chat-dots{animation:none}.modal .scrim,.modal .dialog{animation:none}.block{transition:none}}
 .composer{border-top:1px solid var(--border);padding:10px 12px;display:flex;gap:8px}
 .composer input{flex:1;min-width:0;font-family:inherit;font-size:12px;line-height:16px;padding:6px 9px;background:var(--bg);border:1px solid var(--border-strong);border-radius:var(--radius);color:var(--fg)}
 .composer input::placeholder{color:var(--muted-fg)}
@@ -328,8 +329,10 @@ html.light .theme-btn .i-moon{display:none}
 /* ---- modals / forms ----------------------------------------------------- */
 .modal{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:24px}
 .modal[hidden]{display:none}
-.modal .scrim{position:absolute;inset:0;background:rgba(0,0,0,.62)}
-.modal .dialog{position:relative;width:min(420px,100%);background:var(--card);border:1px solid var(--border-strong);border-radius:var(--radius);padding:16px;display:flex;flex-direction:column;gap:12px;max-height:90vh;overflow-y:auto}
+@keyframes rc-fade{from{opacity:0}to{opacity:1}}
+@keyframes rc-pop{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+.modal .scrim{position:absolute;inset:0;background:rgba(0,0,0,.62);animation:rc-fade .12s ease}
+.modal .dialog{position:relative;width:min(420px,100%);background:var(--card);border:1px solid var(--border-strong);border-radius:var(--radius);padding:16px;display:flex;flex-direction:column;gap:12px;max-height:90vh;overflow-y:auto;animation:rc-pop .14s ease}
 .modal h3{font-size:14px;line-height:20px;font-weight:600}
 .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .clip{width:26px;height:26px;border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--panel);color:var(--muted-fg);display:grid;place-items:center;flex:none}

@@ -291,8 +291,8 @@ export function deriveFlexible(age: number | null): FlexiblePlan {
     bed: null,
     peakStart: null,
     peakEnd: null,
-    availableStart: GRID_START,
-    availableEnd: GRID_END,
+    availableStart: 0,
+    availableEnd: 24 * 60,
     caffeineCutoff: null,
     windDownStart: null,
     napStart,
@@ -333,6 +333,11 @@ export interface RhythmSettings {
   availableHoursEnd: string;
 }
 
+/** Like minutesToHHMM, but 24:00 stays 24:00 (a valid window end edge). */
+function windowEndHHMM(minutes: number): string {
+  return minutes === 24 * 60 ? "24:00" : minutesToHHMM(minutes);
+}
+
 export function planToSettings(
   chronotype: Chronotype,
   age: number,
@@ -347,7 +352,7 @@ export function planToSettings(
       peakStart: null,
       peakEnd: null,
       availableHoursStart: minutesToHHMM(plan.availableStart),
-      availableHoursEnd: minutesToHHMM(plan.availableEnd),
+      availableHoursEnd: windowEndHHMM(plan.availableEnd),
     };
   }
   return {
@@ -358,6 +363,6 @@ export function planToSettings(
     peakStart: minutesToHHMM(plan.peakStart),
     peakEnd: minutesToHHMM(plan.peakEnd),
     availableHoursStart: minutesToHHMM(plan.availableStart),
-    availableHoursEnd: minutesToHHMM(plan.availableEnd),
+    availableHoursEnd: windowEndHHMM(plan.availableEnd),
   };
 }

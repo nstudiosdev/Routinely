@@ -103,6 +103,16 @@ const hhmmSchema = z
       Number(value.slice(0, 2)) <= 23 && Number(value.slice(3, 5)) <= 59,
     'must be a time between "00:00" and "23:59"',
   );
+/** A window END edge may be 24:00 (the whole board). */
+const dayEndSchema = z
+  .string()
+  .regex(/^\d{2}:\d{2}$/, 'must be "HH:MM"')
+  .refine(
+    (value) =>
+      (Number(value.slice(0, 2)) <= 23 && Number(value.slice(3, 5)) <= 59) ||
+      (Number(value.slice(0, 2)) === 24 && Number(value.slice(3, 5)) === 0),
+    'must be a time between "00:00" and "24:00"',
+  );
 
 const createTaskSchema = z.object({
   title: z.string().min(1).max(500),
@@ -160,7 +170,7 @@ const tickMilestoneSchema = z.object({
 
 const availableHoursSchema = z.object({
   start: hhmmSchema,
-  end: hhmmSchema,
+  end: dayEndSchema,
 });
 
 /**

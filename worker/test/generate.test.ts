@@ -766,7 +766,10 @@ describe("hard schedule window is always stated in the prompt", () => {
 
   it("available hours wider than the grid → intersected with 07:00–23:00", () => {
     expect(systemPrompt({ start: "06:00", end: "23:30" })).toContain(
-      WINDOW_RULE("07:00", "23:00"),
+      WINDOW_RULE("06:00", "23:30"),
+    );
+    expect(systemPrompt({ start: "00:00", end: "24:00" })).toContain(
+      WINDOW_RULE("00:00", "24:00"),
     );
   });
 });

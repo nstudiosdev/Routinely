@@ -185,38 +185,35 @@ function minutesToHHMM(minutes: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
-/** 'HH:MM' → minutes since midnight; null when unparseable. */
+/** 'HH:MM' → minutes since midnight; null when unparseable. 24:00 → 1440. */
 function parseHHMM(value: string): number | null {
   const match = /^(\d{1,2}):(\d{2})$/.exec(value);
   if (match === null) return null;
   const hours = Number(match[1]);
   const minutes = Number(match[2]);
+  if (hours === 24 && minutes === 0) return 24 * 60;
   if (hours > 23 || minutes > 59) return null;
   return hours * 60 + minutes;
 }
 
 /**
- * The hard window every block must fit in (Task 22). Always defined:
- *  - the user's available hours, INTERSECTED with the grid bounds;
- *  - the bare grid bounds when the user set none (`availableHours: null`) or
- *    stored an unparseable/inverted window — that is the window the grid and
- *    the validator's capacity rule actually use.
- *
- * Bounds come from `ai/ops.ts` (`DAY_START`/`DAY_END`) — the ONE worker-side
- * source the move/resize rules already clamp to; no literals here.
+ * The hard window every block must fit in (Task 22). The user's available
+ * hours are used as-is, bounded by the 24-hour board; null or unparseable
+ * settings fall back to the default 07:00-23:00 window. Custom stores
+ * 00:00-24:00, which makes the whole board schedulable.
  */
 function hardWindow(availableHours: {
   start: string;
   end: string;
 } | null): { start: number; end: number } {
-  const grid = { start: DAY_START, end: DAY_END };
-  if (availableHours === null) return grid;
+  const fallback = { start: DAY_START, end: DAY_END };
+  if (availableHours === null) return fallback;
   const rawStart = parseHHMM(availableHours.start);
   const rawEnd = parseHHMM(availableHours.end);
-  if (rawStart === null || rawEnd === null) return grid;
-  const start = Math.max(DAY_START, rawStart);
-  const end = Math.min(DAY_END, rawEnd);
-  return end > start ? { start, end } : grid;
+  if (rawStart === null || rawEnd === null) return fallback;
+  const start = Math.max(0, rawStart);
+  const end = Math.min(24 * 60, rawEnd);
+  return end > start ? { start, end } : fallback;
 }
 
 /**
@@ -260,10 +257,10 @@ function rhythmRules(settings: Record<string, unknown>): string[] {
   }
   if (chronotype === "custom") {
     lines.push(
-      `- This user keeps a flexible schedule: they work across the day and evening and have no fixed sleep time. Do not assume a single peak; prefer the late morning and early evening for demanding work.`,
+      `- This user keeps a flexible schedule: they work across the day and night and have no fixed sleep time. Night blocks are allowed. Do not assume a single peak; spread demanding work across the late morning and early evening.`,
     );
     lines.push(
-      `- Never assume when they sleep. Leave 23:00-07:00 free unless the user explicitly asks for a night block.`,
+      `- Keep at least one uninterrupted sleep opportunity in every 24 hours; do not stack work across every hour of the day.`,
     );
   } else if (chronotype !== "") {
     const who =

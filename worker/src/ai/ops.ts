@@ -22,11 +22,25 @@ export interface Placement {
 }
 
 const GRID = 15;
-// The worker-side grid bounds — the window every block is clamped to. Exported
-// (Task 22) so the generation prompt and the post-fixer bound sanitizer derive
-// the same 07:00–23:00 window instead of restating the literals.
-export const DAY_START = 7 * 60; // 07:00 — blocks never start earlier
-export const DAY_END = 23 * 60; // 23:00 — [start, end) must fit entirely below this
+// The DEFAULT schedulable window when the user stored no available hours.
+// The board itself is a full day; Custom opens the whole 24 hours, while the
+// fixed presets narrow it to their wake/sleep edges.
+export const DAY_START = 7 * 60; // 07:00 — default start
+export const DAY_END = 23 * 60; // 23:00 — default end
+
+/** The whole board, used to bound any per-user window. */
+export const BOARD_START = 0;
+export const BOARD_END = 24 * 60;
+
+/** One user's schedulable window, in minutes from midnight. */
+export interface DayWindow {
+  start: number;
+  end: number;
+}
+
+/** The window used when nothing is stored (07:00-23:00). */
+export const DEFAULT_WINDOW: DayWindow = { start: DAY_START, end: DAY_END };
+
 const MAX_DAY = 6;
 
 interface Span {
@@ -47,11 +61,32 @@ interface SiblingRow {
   end_time: string;
 }
 
-/** 'HH:MM' → minutes since midnight; NaN when unparseable. */
+/** 'HH:MM' → minutes since midnight; NaN when unparseable. 24:00 → 1440. */
 function toMinutes(hhmm: string): number {
   const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
   if (m === null) return NaN;
-  return Number(m[1]) * 60 + Number(m[2]);
+  const hours = Number(m[1]);
+  const minutes = Number(m[2]);
+  if (hours === 24 && minutes === 0) return 24 * 60;
+  if (hours > 23 || minutes > 59) return NaN;
+  return hours * 60 + minutes;
+}
+
+/**
+ * The user's schedulable window from stored settings, bounded by the board.
+ * A missing or invalid window falls back to the default 07:00-23:00. Custom
+ * stores 00:00-24:00, so the whole board is schedulable.
+ */
+export function windowFromSettings(settings: Record<string, unknown>): DayWindow {
+  const read = (key: string): string =>
+    typeof settings[key] === "string" ? (settings[key] as string) : "";
+  const rawStart = toMinutes(read("availableHoursStart"));
+  const rawEnd = toMinutes(read("availableHoursEnd"));
+  const start = Number.isFinite(rawStart) ? rawStart : DAY_START;
+  const end = Number.isFinite(rawEnd) ? rawEnd : DAY_END;
+  return end > start && start >= BOARD_START && end <= BOARD_END
+    ? { start, end }
+    : { ...DEFAULT_WINDOW };
 }
 
 /** Minutes since midnight → zero-padded 'HH:MM'. */
@@ -132,14 +167,19 @@ async function loadContext(env: Env, blockId: string): Promise<LoadResult> {
 }
 
 /**
- * First free quarter at/after `from` whose [s, s + duration) fits inside
- * 07:00–23:00; `null` when the day is exhausted (a target past the last
- * fitting slot yields `null` immediately, which is what makes a 23:00 drop
- * with an exceeding span wrap to the next day).
+ * First free quarter at/after `from` whose [s, s + duration) fits inside the
+ * window; `null` when the day is exhausted (a target past the last fitting
+ * slot yields `null` immediately, which is what makes a 23:00 drop with an
+ * exceeding span wrap to the next day).
  */
-function firstFreeSlot(spans: Span[], from: number, duration: number): number | null {
-  const lastStart = DAY_END - duration;
-  for (let s = Math.max(from, DAY_START); s <= lastStart; s += GRID) {
+function firstFreeSlot(
+  spans: Span[],
+  from: number,
+  duration: number,
+  window: DayWindow,
+): number | null {
+  const lastStart = window.end - duration;
+  for (let s = Math.max(from, window.start); s <= lastStart; s += GRID) {
     const slot: Span = { start: s, end: s + duration };
     if (!spans.some((sp) => overlaps(slot, sp))) return s;
   }
@@ -159,6 +199,7 @@ export async function moveBlock(
   blockId: string,
   day: number,
   startMinutes: number,
+  window: DayWindow = DEFAULT_WINDOW,
 ): Promise<Placement> {
   if (!Number.isInteger(day) || day < 0 || day > MAX_DAY) {
     throw new HttpError(422, "day must be between 0 and 6");
@@ -169,16 +210,16 @@ export async function moveBlock(
   const { block, spansByDay } = await loadContext(env, blockId);
   const duration = Math.max(GRID, toMinutes(block.end_time) - toMinutes(block.start_time));
 
-  // Snap up to the grid, then clamp the target INTO the day window. A target
-  // whose span would pass 23:00 simply has no fitting slot at/after it, so
-  // `firstFreeSlot` returns null and the scan wraps to the next day.
-  const target = clamp(snapUp(startMinutes), DAY_START, DAY_END);
+  // Snap up to the grid, then clamp the target INTO the window. A target
+  // whose span would pass the window end simply has no fitting slot at/after
+  // it, so `firstFreeSlot` returns null and the scan wraps to the next day.
+  const target = clamp(snapUp(startMinutes), window.start, window.end);
 
   let placedDay = day;
-  let start = firstFreeSlot(spansByDay.get(day) ?? [], target, duration);
+  let start = firstFreeSlot(spansByDay.get(day) ?? [], target, duration, window);
   if (start === null) {
     for (let next = day + 1; next <= MAX_DAY && start === null; next++) {
-      start = firstFreeSlot(spansByDay.get(next) ?? [], DAY_START, duration);
+      start = firstFreeSlot(spansByDay.get(next) ?? [], window.start, duration, window);
       if (start !== null) placedDay = next;
     }
   }
@@ -194,8 +235,48 @@ export async function moveBlock(
 }
 
 /**
+ * Sets a block to an EXACT day/start/end from the detail dialog. Unlike drag
+ * and resize, this does not snap to 15 minutes: the dialog accepts any minute
+ * value (for example 1 h 2 min). The window, no-overlap, and duration rules
+ * still hold, so an invalid edit is a 422 rather than a silent clamp.
+ */
+export async function setBlock(
+  env: Env,
+  blockId: string,
+  day: number,
+  startMinutes: number,
+  endMinutes: number,
+  window: DayWindow,
+): Promise<Placement & { endMinutes: number }> {
+  if (!Number.isInteger(day) || day < 0 || day > MAX_DAY) {
+    throw new HttpError(422, "day must be between 0 and 6");
+  }
+  if (!Number.isInteger(startMinutes) || !Number.isInteger(endMinutes)) {
+    throw new HttpError(422, "startMinutes and endMinutes must be integers");
+  }
+  if (endMinutes <= startMinutes) {
+    throw new HttpError(422, "end must be after start");
+  }
+  if (startMinutes < window.start || endMinutes > window.end) {
+    throw new HttpError(422, "block is outside the available window");
+  }
+  const { spansByDay } = await loadContext(env, blockId);
+  const span = { start: startMinutes, end: endMinutes };
+  if ((spansByDay.get(day) ?? []).some((other) => overlaps(span, other))) {
+    throw new HttpError(422, "block overlaps another block or fixed event");
+  }
+  const updated = await updateScheduleBlock(env, blockId, {
+    day,
+    start: toHHMM(startMinutes),
+    end: toHHMM(endMinutes),
+  });
+  if (updated === null) throw new HttpError(404, "schedule block not found");
+  return { day, startMinutes, endMinutes };
+}
+
+/**
  * Resizes a block on its CURRENT day (plan Task 7): snap both edges to the
- * 15-minute grid, clamp into 07:00–23:00, enforce `end − start ≥ 15`, then
+ * 15-minute grid, clamp into the window, enforce `end − start ≥ 15`, then
  * retreat any growing edge (start-left / end-right) to the first free quarter
  * before the blocking neighbour or buffered fixed event — the "never
  * overlaps" invariant is absolute. Persists and returns `{day, startMinutes}`
@@ -206,6 +287,7 @@ export async function resizeBlock(
   blockId: string,
   startMinutes?: number,
   endMinutes?: number,
+  window: DayWindow = DEFAULT_WINDOW,
 ): Promise<Placement> {
   if (startMinutes !== undefined && !Number.isFinite(startMinutes)) {
     throw new HttpError(422, "startMinutes must be a number");
@@ -219,11 +301,11 @@ export async function resizeBlock(
   const curEnd = toMinutes(block.end_time);
   const spans = spansByDay.get(day) ?? [];
 
-  // Snap + clamp into the day window; the start keeps room for the minimum.
+  // Snap + clamp into the window; the start keeps room for the minimum.
   let s = startMinutes !== undefined
-    ? clamp(snapUp(startMinutes), DAY_START, DAY_END - GRID)
+    ? clamp(snapUp(startMinutes), window.start, window.end - GRID)
     : curStart;
-  let e = endMinutes !== undefined ? clamp(snapUp(endMinutes), DAY_START, DAY_END) : curEnd;
+  let e = endMinutes !== undefined ? clamp(snapUp(endMinutes), window.start, window.end) : curEnd;
   if (e < s + GRID) e = s + GRID; // min duration: end − start ≥ 15
 
   // Growing start-left: retreat to the first free quarter past any blocker.
@@ -245,9 +327,9 @@ export async function resizeBlock(
     }
   }
 
-  // Invariants: min duration, day window, and — absolutely — no overlap.
+  // Invariants: min duration, window, and — absolutely — no overlap.
   if (e < s + GRID) e = s + GRID;
-  if (s < DAY_START || e > DAY_END || e <= s || spans.some((sp) => overlaps({ start: s, end: e }, sp))) {
+  if (s < window.start || e > window.end || e <= s || spans.some((sp) => overlaps({ start: s, end: e }, sp))) {
     throw new HttpError(422, "no open slot this week");
   }
 

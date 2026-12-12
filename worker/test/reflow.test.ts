@@ -106,11 +106,15 @@ describe("schedulableWindow", () => {
     expect(
       schedulableWindow({ availableHoursStart: "09:45", availableHoursEnd: "23:00" }),
     ).toEqual({ start: 9 * 60 + 45, end: 23 * 60 });
-    // Unset or inverted → the full grid.
+    // Unset or inverted → the default 07:00-23:00 window.
     expect(schedulableWindow({})).toEqual({ start: 7 * 60, end: 23 * 60 });
     expect(
       schedulableWindow({ availableHoursStart: "23:00", availableHoursEnd: "07:00" }),
     ).toEqual({ start: 7 * 60, end: 23 * 60 });
+    // Custom opens the whole board.
+    expect(
+      schedulableWindow({ availableHoursStart: "00:00", availableHoursEnd: "24:00" }),
+    ).toEqual({ start: 0, end: 24 * 60 });
   });
 });
 

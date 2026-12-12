@@ -9,6 +9,7 @@ import {
   WEEK_COLUMN_ORDER,
   clampResize,
   clampToDay,
+  formatDuration,
   slotKey,
   snap15,
 } from "./slots.ts";
@@ -74,5 +75,27 @@ describe("slots", () => {
     expect(
       clampResize("end", 705, [{ start: 660, end: 720 }], { start: 600, end: 660 }),
     ).toBe(660);
+  });
+});
+
+describe("formatDuration", () => {
+  it("shows hours and minutes, never decimal hours", () => {
+    expect(formatDuration(80)).toBe("1 h 20 min");
+    expect(formatDuration(62)).toBe("1 h 2 min");
+    expect(formatDuration(120)).toBe("2 h");
+    expect(formatDuration(45)).toBe("45 min");
+  });
+});
+
+describe("window-aware clamps", () => {
+  const lateWake = { start: 9 * 60 + 45, end: 23 * 60 };
+  const fullDay = { start: 0, end: 24 * 60 };
+
+  it("a fixed preset keeps drags out of sleep time", () => {
+    expect(clampToDay(7 * 60, 60, lateWake)).toBe(9 * 60 + 45);
+  });
+
+  it("Custom allows any time on the board", () => {
+    expect(clampToDay(2 * 60, 60, fullDay)).toBe(2 * 60);
   });
 });

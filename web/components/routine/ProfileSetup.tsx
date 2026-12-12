@@ -58,7 +58,9 @@ function previewRows(plan: RhythmPlan, age: number | null): Array<[string, strin
 
   rows.push([
     "Schedulable",
-    `${formatClock(plan.availableStart)} to ${formatClock(plan.availableEnd)}`,
+    plan.flexible
+      ? "All day"
+      : `${formatClock(plan.availableStart)} to ${formatClock(plan.availableEnd)}`,
   ]);
 
   const caffeine = plan.flexible
@@ -254,8 +256,8 @@ export default function ProfileSetup({
 
         {chronotype === "custom" ? (
           <p className="note">
-            Flexible schedule: work can land anywhere from 7:00 AM to 11:00 PM,
-            and no bedtime is assumed.
+            Flexible schedule: work can land anywhere on the 24-hour board, and
+            no bedtime is assumed.
           </p>
         ) : null}
 

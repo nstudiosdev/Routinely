@@ -15,7 +15,7 @@
 // generator's job, and reshuffling a whole week on a settings save would be
 // surprising. Blocks already inside the window keep their day and time.
 
-import { DAY_END, DAY_START } from "../ai/ops";
+import { windowFromSettings, type DayWindow } from "../ai/ops";
 import { daysOfRecurRule } from "../validate/rules";
 import {
   listFixedEvents,
@@ -66,22 +66,11 @@ function overlaps(a: Span, b: Span): boolean {
 }
 
 /**
- * The schedulable window from stored settings, clamped to the worker grid.
- * An unset or inverted window falls back to the full grid.
+ * The schedulable window from stored settings, bounded by the 24-hour board.
+ * Unset or inverted falls back to 07:00-23:00 (Custom stores 00:00-24:00).
  */
-export function schedulableWindow(settings: Record<string, unknown>): {
-  start: number;
-  end: number;
-} {
-  const read = (key: string): string =>
-    typeof settings[key] === "string" ? (settings[key] as string) : "";
-  const rawStart = toMinutes(read("availableHoursStart"));
-  const rawEnd = toMinutes(read("availableHoursEnd"));
-  const start = Number.isFinite(rawStart) ? Math.max(DAY_START, rawStart) : DAY_START;
-  const end = Number.isFinite(rawEnd) ? Math.min(DAY_END, rawEnd) : DAY_END;
-  return end - start >= MIN_DURATION
-    ? { start, end }
-    : { start: DAY_START, end: DAY_END };
+export function schedulableWindow(settings: Record<string, unknown>): DayWindow {
+  return windowFromSettings(settings);
 }
 
 function fits(

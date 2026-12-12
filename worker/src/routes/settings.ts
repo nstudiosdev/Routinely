@@ -26,6 +26,20 @@ export const hhmmSchema = z
   );
 
 /**
+ * A window END edge: 24:00 is valid and means the end of the day. Custom
+ * stores 00:00-24:00 so the whole board is schedulable.
+ */
+export const dayEndSchema = z
+  .string()
+  .regex(/^\d{2}:\d{2}$/, 'must be "HH:MM"')
+  .refine(
+    (value) =>
+      (Number(value.slice(0, 2)) <= 23 && Number(value.slice(3, 5)) <= 59) ||
+      (Number(value.slice(0, 2)) === 24 && Number(value.slice(3, 5)) === 0),
+    'must be a time between "00:00" and "24:00"',
+  );
+
+/**
  * Body accepted by `PUT /api/settings` (Task 11): both window edges, always
  * together. Cross-field ordering is deliberately NOT enforced here — the
  * settings form keeps start before end, and an inverted window is harmless
@@ -40,7 +54,7 @@ const chronotypeSchema = z.enum(["early_bird", "night_owl", "custom"]);
 
 const settingsBodySchema = z.object({
   availableHoursStart: hhmmSchema,
-  availableHoursEnd: hhmmSchema,
+  availableHoursEnd: dayEndSchema,
   model: z.string().optional(),
   // Chronotype profile (onboarding preset). Optional so the hours-only PUT the
   // Account form sends keeps working; `null` clears a value on purpose.

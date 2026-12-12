@@ -21,7 +21,13 @@ import {
   type Task,
 } from "../db/queries";
 import { reflowRoutine } from "../routine/reflow";
-import { DAY_END, DAY_START, moveBlock, resizeBlock } from "../ai/ops";
+import {
+  moveBlock,
+  resizeBlock,
+  setBlock,
+  windowFromSettings,
+  type DayWindow,
+} from "../ai/ops";
 import { runValidationLoop, type FixLoopResult } from "../validate/fixer";
 import {
   MAX_DAY_OF_WEEK,
@@ -90,6 +96,13 @@ const resizeBodySchema = z
     (body) => body.startMinutes !== undefined || body.endMinutes !== undefined,
     { message: "startMinutes or endMinutes is required" },
   );
+
+/** Body accepted by `PUT /api/routines/:id/blocks/:blockId` (detail dialog). */
+const setBlockBodySchema = z.object({
+  day: z.number().int().min(MIN_DAY_OF_WEEK).max(MAX_DAY_OF_WEEK),
+  startMinutes: z.number().int(),
+  endMinutes: z.number().int(),
+});
 
 function validationMessage(error: z.ZodError): string {
   return error.issues
@@ -197,12 +210,13 @@ async function invokeFixLoop(
 // into `ai/context.ts` in plan Task 8 — `buildGenerationContext` returns the
 // same rows in the same order, so this flow (and its tests) behave identically.
 
-/** 'HH:MM' → minutes since midnight; null when unparseable (never throws). */
+/** 'HH:MM' → minutes since midnight; null when unparseable. 24:00 → 1440. */
 function blockMinutes(hhmm: string): number | null {
   const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
   if (match === null) return null;
   const hours = Number(match[1]);
   const minutes = Number(match[2]);
+  if (hours === 24 && minutes === 0) return 24 * 60;
   if (hours > 23 || minutes > 59) return null;
   return hours * 60 + minutes;
 }
@@ -214,27 +228,29 @@ function formatMinutes(minutes: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
-const WINDOW_START_HHMM = formatMinutes(DAY_START);
-const WINDOW_END_HHMM = formatMinutes(DAY_END);
-
 /**
  * Task 22 (live 2026-12-11): the fixer's bounded 3 rounds can fail, and an
  * out-of-bounds draft was persisted anyway (v1 carried 04:30–06:30 and
  * 23:00–23:30 blocks the grid cannot render). This sanitizer runs AFTER the
  * fixer and BEFORE persistence, so every persisted block always satisfies
- * `DAY_START <= start < end <= DAY_END`:
+ * `window.start <= start < end <= window.end`:
  *
  *  - an out-of-bounds block whose duration fits is CLAMPED into the window
- *    (start pushed to DAY_START, or end pulled back to DAY_END);
+ *    (start pushed to the window start, or end pulled back to the window end);
  *  - a block whose duration cannot fit the window at all is DROPPED;
  *  - every adjustment appends a `bounds` residual entry naming the original
  *    and final times, so the degradation is surfaced, never silent.
  */
-function sanitizeBlockBounds(blocks: NewScheduleBlock[]): {
+function sanitizeBlockBounds(
+  blocks: NewScheduleBlock[],
+  window: DayWindow,
+): {
   blocks: NewScheduleBlock[];
   adjustments: Violation[];
 } {
-  const windowMinutes = DAY_END - DAY_START;
+  const windowMinutes = window.end - window.start;
+  const windowStartHHMM = formatMinutes(window.start);
+  const windowEndHHMM = formatMinutes(window.end);
   const kept: NewScheduleBlock[] = [];
   const adjustments: Violation[] = [];
 
@@ -252,7 +268,7 @@ function sanitizeBlockBounds(blocks: NewScheduleBlock[]): {
       });
       continue;
     }
-    if (start >= DAY_START && end <= DAY_END) {
+    if (start >= window.start && end <= window.end) {
       kept.push(block);
       continue;
     }
@@ -262,26 +278,26 @@ function sanitizeBlockBounds(blocks: NewScheduleBlock[]): {
       adjustments.push({
         rule: "bounds",
         blockId: block.id,
-        message: `Block ${original} on day ${block.day} lies outside ${WINDOW_START_HHMM}–${WINDOW_END_HHMM}; dropped (${duration} min does not fit the ${windowMinutes} min window)`,
+        message: `Block ${original} on day ${block.day} lies outside ${windowStartHHMM}–${windowEndHHMM}; dropped (${duration} min does not fit the ${windowMinutes} min window)`,
       });
       continue;
     }
 
     let clampedStart = start;
     let clampedEnd = end;
-    if (clampedStart < DAY_START) {
-      clampedStart = DAY_START;
-      clampedEnd = DAY_START + duration;
+    if (clampedStart < window.start) {
+      clampedStart = window.start;
+      clampedEnd = window.start + duration;
     }
-    if (clampedEnd > DAY_END) {
-      clampedEnd = DAY_END;
-      clampedStart = DAY_END - duration;
+    if (clampedEnd > window.end) {
+      clampedEnd = window.end;
+      clampedStart = window.end - duration;
     }
     const moved = `${formatMinutes(clampedStart)}–${formatMinutes(clampedEnd)}`;
     adjustments.push({
       rule: "bounds",
       blockId: block.id,
-      message: `Block ${original} on day ${block.day} lies outside ${WINDOW_START_HHMM}–${WINDOW_END_HHMM}; moved to ${moved}`,
+      message: `Block ${original} on day ${block.day} lies outside ${windowStartHHMM}–${windowEndHHMM}; moved to ${moved}`,
     });
     kept.push({
       ...block,
@@ -486,7 +502,7 @@ export async function performGeneration(
   // rule engine has no bounds rule, so the model's 04:30 blocks were "clean"
   // and got persisted. Sanitize unconditionally (a clean draft has no bounds
   // entries, so nothing changes) and surface every adjustment as residual.
-  const sanitized = sanitizeBlockBounds(finalBlocks);
+  const sanitized = sanitizeBlockBounds(finalBlocks, windowFromSettings(settings));
   finalBlocks = sanitized.blocks;
   if (sanitized.adjustments.length > 0) {
     residual = [...residual, ...sanitized.adjustments];
@@ -740,6 +756,7 @@ async function applyWindow(env: Env, session: Session): Promise<Response> {
 async function patchBlock(
   request: Request,
   env: Env,
+  session: Session,
   routineId: string,
   blockId: string,
 ): Promise<Response> {
@@ -750,18 +767,55 @@ async function patchBlock(
   if (block === null || block.routineId !== routineId) {
     throw new HttpError(404, "block not found");
   }
+  const window = windowFromSettings(await getProfileSettings(env, session.sub));
   const raw: unknown = await parseBody(request);
   if (typeof raw === "object" && raw !== null && "day" in raw) {
     const parsed = moveBodySchema.safeParse(raw);
     if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
-    await moveBlock(env, blockId, parsed.data.day, parsed.data.startMinutes);
+    await moveBlock(env, blockId, parsed.data.day, parsed.data.startMinutes, window);
   } else {
     const parsed = resizeBodySchema.safeParse(raw);
     if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
-    await resizeBlock(env, blockId, parsed.data.startMinutes, parsed.data.endMinutes);
+    await resizeBlock(env, blockId, parsed.data.startMinutes, parsed.data.endMinutes, window);
   }
   // Fresh re-read after the ops write (the move/resize may have scanned to a
   // different slot or day than the request named).
+  const blocks = await listScheduleBlocks(env, routineId);
+  const updated = blocks.find((row) => row.id === blockId);
+  if (updated === undefined) throw new HttpError(404, "block not found");
+  return Response.json({ block: toBlockView(updated) });
+}
+
+/**
+ * `PUT /api/routines/:id/blocks/:blockId` `{ day, startMinutes, endMinutes }`
+ * — exact placement from the block detail dialog. Minute precision (no 15-min
+ * snap), but the window, no-overlap and duration rules still apply.
+ */
+async function putBlock(
+  request: Request,
+  env: Env,
+  session: Session,
+  routineId: string,
+  blockId: string,
+): Promise<Response> {
+  if ((await getRoutine(env, routineId)) === null) {
+    throw new HttpError(404, "routine not found");
+  }
+  const block = await getScheduleBlock(env, blockId);
+  if (block === null || block.routineId !== routineId) {
+    throw new HttpError(404, "block not found");
+  }
+  const parsed = setBlockBodySchema.safeParse(await parseBody(request));
+  if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+  const window = windowFromSettings(await getProfileSettings(env, session.sub));
+  await setBlock(
+    env,
+    blockId,
+    parsed.data.day,
+    parsed.data.startMinutes,
+    parsed.data.endMinutes,
+    window,
+  );
   const blocks = await listScheduleBlocks(env, routineId);
   const updated = blocks.find((row) => row.id === blockId);
   if (updated === undefined) throw new HttpError(404, "block not found");
@@ -827,7 +881,13 @@ export async function handleRoutines(request: Request, env: Env): Promise<Respon
   if (request.method === "PATCH") {
     const blockPatch = BLOCK_PATCH_PATH.exec(pathname);
     if (blockPatch !== null) {
-      return patchBlock(request, env, blockPatch[1], blockPatch[2]);
+      return patchBlock(request, env, session, blockPatch[1], blockPatch[2]);
+    }
+  }
+  if (request.method === "PUT") {
+    const blockPut = BLOCK_PATCH_PATH.exec(pathname);
+    if (blockPut !== null) {
+      return putBlock(request, env, session, blockPut[1], blockPut[2]);
     }
   }
   if (request.method === "POST") {

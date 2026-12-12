@@ -135,6 +135,7 @@ function toMinutes(hhmm: string): number | null {
   if (!m) return null;
   const hours = Number(m[1]);
   const minutes = Number(m[2]);
+  if (hours === 24 && minutes === 0) return 24 * 60;
   if (hours > 23 || minutes > 59) return null;
   return hours * 60 + minutes;
 }
