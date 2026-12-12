@@ -51,6 +51,8 @@ import { daysFromRecurRule } from "../../lib/rrule.ts";
 import { listOfftimes as defaultListOfftimes } from "../../lib/api-offtimes.ts";
 import { listTasks as defaultListTasks } from "../../lib/api-tasks.ts";
 import { getSettings as defaultGetSettings } from "../../lib/api-settings.ts";
+import { listMilestonesRange as defaultListMilestonesRange } from "../../lib/api-milestones.ts";
+import { blockCompletion, weekStartISO, addDaysISO } from "../../lib/completion.ts";
 import DayColumn from "./DayColumn.tsx";
 import RoutineBlock from "./RoutineBlock.tsx";
 import BlockDialog from "./BlockDialog.tsx";
@@ -149,6 +151,8 @@ export interface RoutineGridSnapshot {
   bands: Record<number, Array<{ id: string; title: string; start: number; end: number }>>;
   /** The preset's schedulable window, clamped to the grid. */
   window: { start: number; end: number };
+  /** This week's milestones, used to colour blocks done/overdue. */
+  milestones: Array<{ taskId: string | null; day: string; done: boolean }>;
 }
 
 export interface RoutineGridDeps {
@@ -178,6 +182,12 @@ export interface RoutineGridDeps {
   getSettings?: () => Promise<{
     settings: { availableHoursStart: string; availableHoursEnd: string };
   }>;
+  listMilestones?: (
+    fromISO: string,
+    toISO: string,
+  ) => Promise<{
+    milestones: Array<{ taskId: string | null; day: string; done: boolean }>;
+  }>;
   notify?: (snapshot: RoutineGridSnapshot) => void;
 }
 
@@ -195,6 +205,7 @@ export const INITIAL_SNAPSHOT: RoutineGridSnapshot = {
   tasks: {},
   bands: {},
   window: { start: DAY_START, end: DAY_END },
+  milestones: [],
 };
 
 /** Zero-block headline — an empty draft is a degradation, never a clean week. */
@@ -328,15 +339,23 @@ export function createRoutineGridController(
   async function load(): Promise<void> {
     emit({ ...snapshot, status: "loading", banner: null, bannerStatus: null });
     try {
-      const [latest, taskPayload, offtimePayload, settingsPayload] =
+      const [latest, taskPayload, offtimePayload, settingsPayload, milestonePayload] =
         await Promise.all([
           deps.getLatestRoutine(),
           deps.listTasks?.() ?? Promise.resolve({ tasks: [] }),
           deps.listOfftimes?.() ?? Promise.resolve({ fixedEvents: [] }),
           deps.getSettings?.() ?? Promise.resolve(undefined),
+          (() => {
+            const start = weekStartISO();
+            return (
+              deps.listMilestones?.(start, addDaysISO(start, 6)) ??
+              Promise.resolve({ milestones: [] })
+            );
+          })(),
         ]);
       const window = gridWindow(settingsPayload?.settings);
-      const base = { ...snapshot, window };
+      const milestones = milestonePayload.milestones;
+      const base = { ...snapshot, window, milestones };
       const tasks: RoutineGridSnapshot["tasks"] = {};
       for (const task of taskPayload.tasks) {
         tasks[task.id] = {
@@ -367,6 +386,7 @@ export function createRoutineGridController(
           tasks,
           bands,
           window,
+          milestones,
         });
         return;
       }
@@ -656,6 +676,7 @@ export default function WeekGrid(): React.ReactElement {
       listTasks: defaultListTasks,
       listOfftimes: defaultListOfftimes,
       getSettings: defaultGetSettings,
+      listMilestones: defaultListMilestonesRange,
       notify: (next) => setSnapshot(next),
     }),
   );
@@ -720,6 +741,7 @@ export default function WeekGrid(): React.ReactElement {
   const today = new Date().getDay();
   const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
   const showNow = nowMinutes >= 0 && nowMinutes <= 24 * 60;
+  const weekStart = weekStartISO();
   const weekMinutes = snapshot.blocks.reduce((sum, block) => sum + (block.end - block.start), 0);
 
   return (
@@ -844,6 +866,7 @@ export default function WeekGrid(): React.ReactElement {
                   windowStart={snapshot.window.start}
                   windowEnd={snapshot.window.end}
                   draft={snapshot.routineStatus !== "active"}
+                  status={blockCompletion(block, snapshot.milestones, weekStart)}
                   metrics={metrics}
                   columnDay={columnDay}
                   onMove={handleMove}

@@ -15,6 +15,7 @@ import {
   insertMilestoneDocument,
   listMilestoneDocuments,
   listMilestoneDocumentsForDay,
+  listMilestonesBetween,
   listMilestonesForDay,
   setMilestoneDone,
   type Milestone,
@@ -253,6 +254,22 @@ function parseMilestoneOutput(
 // Handlers --------------------------------------------------------------------
 
 async function listMilestones(request: Request, env: Env): Promise<Response> {
+  // Range mode (week grid): `?from=YYYY-MM-DD&to=YYYY-MM-DD` returns every
+  // milestone in the inclusive window. The grid only needs task/day/done, so
+  // documents are reported empty here rather than paying for a second join.
+  const url = new URL(request.url);
+  const from = url.searchParams.get("from");
+  const to = url.searchParams.get("to");
+  if (from !== null && to !== null) {
+    if (!DAY_PATTERN.test(from) || !DAY_PATTERN.test(to) || from > to) {
+      throw new HttpError(422, "from/to: must be YYYY-MM-DD with from <= to");
+    }
+    const rows = await listMilestonesBetween(env, from, to);
+    return Response.json({
+      milestones: rows.map((milestone) => ({ ...milestone, documents: [] })),
+    });
+  }
+
   const day = resolveDay(request);
   const milestones = await listMilestonesForDay(env, day);
 

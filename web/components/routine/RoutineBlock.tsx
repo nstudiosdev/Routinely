@@ -37,6 +37,8 @@ export interface RoutineBlockProps extends BlockCallbacks {
   /** The preset's schedulable window; drags and resizes clamp to it. */
   windowStart?: number;
   windowEnd?: number;
+  /** Done (all milestones ticked) or overdue (past end, still open). */
+  status?: "done" | "overdue" | null;
   draft: boolean;
   metrics: GridMetrics;
   columnDay: (displayIndex: number) => number;
@@ -78,6 +80,7 @@ export default function RoutineBlock({
   occupants,
   windowStart = DAY_START,
   windowEnd = DAY_END,
+  status = null,
   draft,
   metrics,
   columnDay,
@@ -291,9 +294,11 @@ export default function RoutineBlock({
   const shownDuration = Math.max(shown.end - shown.start, 15);
   const durationLabel = formatDuration(shownDuration);
   const sizeClass = shownDuration >= 90 ? " tall" : shownDuration <= 30 ? " short" : "";
+  const statusClass =
+    status === "done" ? " done" : status === "overdue" ? " overdue" : "";
   const className = `block ${taskClass}${sizeClass}${draft ? " draft" : ""}${
     mode === "drag" ? " dragging" : ""
-  }${mode === "resize" ? " resizing" : ""}`;
+  }${mode === "resize" ? " resizing" : ""}${statusClass}`;
 
   return (
     <div
@@ -301,7 +306,9 @@ export default function RoutineBlock({
       className={className}
       role="button"
       tabIndex={0}
-      aria-label={`${label} block ${formatMinutes(shown.start)} to ${formatMinutes(shown.end)}`}
+      aria-label={`${label} block ${formatMinutes(shown.start)} to ${formatMinutes(shown.end)}${
+        status === "done" ? ", done" : status === "overdue" ? ", overdue" : ""
+      }`}
       data-block-id={block.id}
       data-day={shown.day}
       data-start={shown.start}

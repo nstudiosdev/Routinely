@@ -25,6 +25,10 @@
   --primary-line:rgba(16,185,129,.45);
   --accent:#F59E0B;
   --destructive:#F87171;
+  --destructive-tint:rgba(248,113,113,.16);
+  --destructive-line:rgba(248,113,113,.55);
+  --success-tint:rgba(16,185,129,.20);
+  --success-line:rgba(16,185,129,.60);
   --radius:3px;
   --row:36px;
 }
@@ -45,6 +49,10 @@ html.light{
   --primary-line:rgba(4,120,87,.40);
   --accent:#B45309;
   --destructive:#B91C1C;
+  --destructive-tint:rgba(185,28,28,.10);
+  --destructive-line:rgba(185,28,28,.45);
+  --success-tint:rgba(4,120,87,.14);
+  --success-line:rgba(4,120,87,.50);
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
@@ -198,6 +206,10 @@ html.light .theme-btn .i-moon{display:none}
 .block.obligation{background:var(--primary-tint);border-color:var(--primary-line);color:var(--fg)}
 .block.hobby{background:var(--card);border-color:var(--border-strong);color:var(--fg-dim)}
 .block.draft{border-style:dashed}
+.block.overdue{background:var(--destructive-tint);border-color:var(--destructive-line);border-style:solid;color:var(--fg)}
+.block.overdue .n{color:var(--destructive)}
+.block.done{background:var(--success-tint);border-color:var(--success-line);border-style:solid;color:var(--fg)}
+.block.done .n{color:var(--primary)}
 .block.dragging{opacity:.92;z-index:5;cursor:grabbing}
 .block.snapback{transition:transform .3s cubic-bezier(.22,.61,.36,1)}
 .block.resizing{outline:1.5px solid var(--primary);outline-offset:-1.5px;z-index:5}
@@ -288,6 +300,9 @@ html.light .theme-btn .i-moon{display:none}
 .ms-info b{display:block;font-size:13px;line-height:18px;font-weight:600}
 .ms-info span{display:block;font-size:11px;line-height:16px;color:var(--muted-fg)}
 .ms.done .ms-info b{text-decoration:line-through;color:var(--muted-fg)}
+.ms.overdue{background:var(--destructive-tint)}
+.ms.overdue .ms-info b{color:var(--destructive)}
+.ms.overdue .tick{border-color:var(--destructive);color:var(--destructive)}
 .ms-docs{display:flex;gap:4px;flex-wrap:wrap;margin-top:2px}
 .ms .due{font-family:'Geist Mono',monospace;font-variant-numeric:tabular-nums;font-size:11px;line-height:16px;color:var(--muted-fg);text-align:right;white-space:nowrap}
 .ms .clip{width:auto;height:auto;border:0;background:none;padding:2px 6px;border-radius:var(--radius);font-size:11px;font-weight:600;color:var(--muted-fg)}

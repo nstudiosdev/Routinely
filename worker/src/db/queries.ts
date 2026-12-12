@@ -803,6 +803,26 @@ export async function listMilestonesForDay(env: Env, day: string): Promise<Miles
   return rows.results.map(toMilestone);
 }
 
+/**
+ * Every milestone whose day falls in `[from, to]` (inclusive). The week grid
+ * uses this once per load to colour blocks by completion; it does not need
+ * proof-document chips, so the caller adds `documents: []`.
+ */
+export async function listMilestonesBetween(
+  env: Env,
+  from: string,
+  to: string,
+): Promise<Milestone[]> {
+  const rows = await env.DB.prepare(
+    `SELECT ${MILESTONE_COLUMNS} FROM milestones
+     WHERE day >= ? AND day <= ?
+     ORDER BY day, due_time, rowid`,
+  )
+    .bind(from, to)
+    .all<MilestoneRow>();
+  return rows.results.map(toMilestone);
+}
+
 export async function countMilestonesForDay(env: Env, day: string): Promise<number> {
   const row = await env.DB.prepare(
     "SELECT COUNT(*) AS count FROM milestones WHERE day = ?",

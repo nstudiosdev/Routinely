@@ -26,13 +26,27 @@ export function provenanceLine(dueTime: string | null, source: string): string {
   return `${due}${source}`;
 }
 
+/** True when the milestone's due time on its own day is already in the past. */
+export function isPastDue(day: string, dueTime: string | null): boolean {
+  if (dueTime === null) return false;
+  const match = /^(\d{2}):(\d{2})$/.exec(dueTime);
+  if (match === null) return false;
+  const due = new Date(`${day}T00:00:00`);
+  due.setHours(Number(match[1]), Number(match[2]), 0, 0);
+  return due.getTime() < Date.now();
+}
+
 export default function MilestoneRow({
   milestone,
   onToggle,
   onProofAttached,
 }: MilestoneRowProps): React.ReactElement {
+  const overdue =
+    !milestone.done && isPastDue(milestone.day, milestone.dueTime);
   return (
-    <div className={milestone.done ? "ms done" : "ms"}>
+    <div
+      className={`ms${milestone.done ? " done" : ""}${overdue ? " overdue" : ""}`}
+    >
       <button
         className="tick"
         type="button"
@@ -50,7 +64,7 @@ export default function MilestoneRow({
           {provenanceLine(milestone.dueTime, milestone.source)}
         </span>
         <div className="ms-docs">
-          {milestone.documents.map((document) => (
+          {(milestone.documents ?? []).map((document) => (
             <span className="doc-chip" key={document.id}>
               {document.filename}
             </span>

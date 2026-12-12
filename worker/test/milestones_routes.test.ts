@@ -160,6 +160,37 @@ describe("milestones routes (/api/milestones)", () => {
     ).toBe(true);
   });
 
+  it("GET range mode returns only milestones inside [from, to]", async () => {
+    const inRange = await seedMilestone({ day: "2026-12-08", title: "Range hit" });
+    const miss = await seedMilestone({ day: "2026-12-20", title: "Range miss" });
+
+    const listed = await request(
+      "GET",
+      "/api/milestones?from=2026-12-07&to=2026-12-08",
+    );
+
+    expect(listed.status).toBe(200);
+    const milestones = (listed.body as unknown as ListResponse).milestones;
+    const ids = milestones.map((m) => m.id);
+    expect(ids).toContain(seeded.id);
+    expect(ids).toContain(inRange.id);
+    expect(milestones.every((m) => m.day >= "2026-12-07" && m.day <= "2026-12-08")).toBe(
+      true,
+    );
+    expect(ids).not.toContain(miss.id);
+    expect(milestones[0]?.documents).toEqual([]);
+  });
+
+  it("GET range mode rejects a malformed or inverted window", async () => {
+    const bad = await request("GET", "/api/milestones?from=nope&to=2026-12-08");
+    expect(bad.status).toBe(422);
+    const inverted = await request(
+      "GET",
+      "/api/milestones?from=2026-12-08&to=2026-12-07",
+    );
+    expect(inverted.status).toBe(422);
+  });
+
   it("PATCH ticks a milestone → 200 and persists", async () => {
     const target = await seedMilestone({ title: "Ship the hotfix" });
 

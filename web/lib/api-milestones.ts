@@ -57,6 +57,17 @@ export async function listMilestones(
   );
 }
 
+/** Every milestone in an inclusive date range (week grid completion colours). */
+export async function listMilestonesRange(
+  fromISO: string,
+  toISO: string,
+): Promise<{ milestones: Milestone[] }> {
+  return apiRequest<{ milestones: Milestone[] }>(
+    "GET",
+    `/milestones?from=${encodeURIComponent(fromISO)}&to=${encodeURIComponent(toISO)}`,
+  );
+}
+
 export async function setMilestoneDone(
   id: string,
   done: boolean,
