@@ -5,7 +5,7 @@
 // top/bottom handles preview a resize the same way. Persistence itself lives
 // in the grid controller (optimistic PATCH + reconcile/rollback).
 
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RoutineBlock as RoutineBlockModel } from "../../lib/api-routine.ts";
 import {
   applyDrag,
@@ -14,6 +14,7 @@ import {
   DAY_START,
   formatDuration,
   snap15,
+  WEEK_COLUMN_ORDER,
   type DayWindow,
   type ResizeEdge,
   type Span,
@@ -86,7 +87,7 @@ export default function RoutineBlock({
 }: RoutineBlockProps): React.ReactElement {
   const [preview, setPreview] = useState<{ day: number; start: number; end: number } | null>(null);
   const [mode, setMode] = useState<"idle" | "drag" | "resize">("idle");
-  const window: DayWindow = { start: windowStart, end: windowEnd };
+  const dayWindow: DayWindow = { start: windowStart, end: windowEnd };
   const gesture = useRef<{
     mode: "drag" | "resize";
     edge: ResizeEdge;
@@ -98,8 +99,88 @@ export default function RoutineBlock({
   } | null>(null);
 
   const shown = preview ?? { day: block.day, start: block.start, end: block.end };
-  const placement = blockPlacement(displayIndex, shown.start, shown.end);
+  const shownIndex = (WEEK_COLUMN_ORDER as readonly number[]).indexOf(shown.day);
+  const placement = blockPlacement(
+    shownIndex >= 0 ? shownIndex : displayIndex,
+    shown.start,
+    shown.end,
+  );
   const duration = Math.max(block.end - block.start, 15);
+
+  // FLIP: when the block's grid placement changes (a column hop during a drag,
+  // a dialog edit, a server-side reflow), animate from the old position to the
+  // new one instead of snapping. `offsetLeft/Top` are layout coordinates, so a
+  // running transform cannot contaminate the next measurement.
+  const elementRef = useRef<HTMLDivElement | null>(null);
+  const lastPlacement = useRef<{ day: number; start: number; end: number } | null>(null);
+  const lastPos = useRef<{ left: number; top: number } | null>(null);
+  const flipTimer = useRef<number | null>(null);
+  const clearTimer = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const el = elementRef.current;
+    if (el === null) return;
+    const pos = { left: el.offsetLeft, top: el.offsetTop };
+    const prev = lastPlacement.current;
+    const prevPos = lastPos.current;
+    lastPlacement.current = { ...shown };
+    lastPos.current = pos;
+    if (prev === null || prevPos === null) return;
+    const dayChanged = prev.day !== shown.day;
+    const timeChanged = prev.start !== shown.start || prev.end !== shown.end;
+    if (!dayChanged && !timeChanged) return;
+    // While dragging, vertical moves must track the pointer with no lag; only
+    // a horizontal column hop animates.
+    if (gesture.current !== null && !dayChanged) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const dx = prevPos.left - pos.left;
+    const dy = prevPos.top - pos.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    if (flipTimer.current !== null) {
+      window.clearTimeout(flipTimer.current);
+      flipTimer.current = null;
+    }
+    el.style.transition = "none";
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    void el.offsetWidth;
+    // A live drag should keep up with the pointer; committed edits can breathe.
+    const ms = gesture.current !== null ? 150 : 220;
+    el.style.transition = `transform ${ms}ms cubic-bezier(.22,.61,.36,1)`;
+    el.style.transform = "";
+    flipTimer.current = window.setTimeout(() => {
+      el.style.transition = "";
+      flipTimer.current = null;
+    }, ms + 40);
+  }, [shown.day, shown.start, shown.end]);
+
+  // Keep the drag/resize preview until the persisted block catches up, so the
+  // drop does not flash back to the pre-drag slot for a frame.
+  useEffect(() => {
+    if (
+      preview !== null &&
+      block.day === preview.day &&
+      block.start === preview.start &&
+      block.end === preview.end
+    ) {
+      setPreview(null);
+    }
+  }, [block.day, block.start, block.end, preview]);
+
+  useEffect(
+    () => () => {
+      if (flipTimer.current !== null) window.clearTimeout(flipTimer.current);
+      if (clearTimer.current !== null) window.clearTimeout(clearTimer.current);
+    },
+    [],
+  );
+
+  function schedulePreviewClear(): void {
+    if (clearTimer.current !== null) window.clearTimeout(clearTimer.current);
+    clearTimer.current = window.setTimeout(() => {
+      setPreview(null);
+      clearTimer.current = null;
+    }, 600);
+  }
 
   function beginGesture(
     event: React.PointerEvent<HTMLElement>,
@@ -137,7 +218,7 @@ export default function RoutineBlock({
         { day: current.origin.day, start: current.origin.start, duration },
         start - current.origin.start,
         targetDay - current.origin.day,
-        window,
+        dayWindow,
       );
       setPreview({ day, start: clamped, end: clamped + duration });
     } else {
@@ -147,7 +228,7 @@ export default function RoutineBlock({
         proposed,
         occupants,
         { start: current.origin.start, end: current.origin.end },
-        window,
+        dayWindow,
       );
       setPreview(
         current.edge === "start"
@@ -170,9 +251,6 @@ export default function RoutineBlock({
       onSelect?.(block.id);
       return;
     }
-    const finalPreview = preview;
-    // The preview state may lag the last move event by a frame; recompute the
-    // commit from this event so the persisted slot matches the pointer.
     if (current.mode === "drag") {
       const targetDay = columnDay(metrics.columnIndexAt(event.clientX));
       const start = snap15(metrics.toMinutes(event.clientY) - duration / 2);
@@ -180,15 +258,27 @@ export default function RoutineBlock({
         { day: current.origin.day, start: current.origin.start, duration },
         start - current.origin.start,
         targetDay - current.origin.day,
-        window,
+        dayWindow,
       );
-      setPreview(null);
+      setPreview({ day, start: clamped, end: clamped + duration });
       onMove(block.id, day, clamped);
+      schedulePreviewClear();
     } else {
       const proposed = snap15(metrics.toMinutes(event.clientY));
-      void finalPreview;
-      setPreview(null);
+      const clamped = clampResize(
+        current.edge,
+        proposed,
+        occupants,
+        { start: current.origin.start, end: current.origin.end },
+        dayWindow,
+      );
+      setPreview(
+        current.edge === "start"
+          ? { day: current.origin.day, start: clamped, end: current.origin.end }
+          : { day: current.origin.day, start: current.origin.start, end: clamped },
+      );
       onResize(block.id, current.edge, proposed);
+      schedulePreviewClear();
     }
   }
 
@@ -207,6 +297,7 @@ export default function RoutineBlock({
 
   return (
     <div
+      ref={elementRef}
       className={className}
       role="button"
       tabIndex={0}

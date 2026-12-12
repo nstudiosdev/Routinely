@@ -52,6 +52,7 @@ import { listOfftimes as defaultListOfftimes } from "../../lib/api-offtimes.ts";
 import { listTasks as defaultListTasks } from "../../lib/api-tasks.ts";
 import { getSettings as defaultGetSettings } from "../../lib/api-settings.ts";
 import DayColumn from "./DayColumn.tsx";
+import RoutineBlock from "./RoutineBlock.tsx";
 import BlockDialog from "./BlockDialog.tsx";
 import GenerateCTA from "./GenerateCTA.tsx";
 import QuestionsPanel from "./QuestionsPanel.tsx";
@@ -822,19 +823,35 @@ export default function WeekGrid(): React.ReactElement {
                 key={day}
                 day={day}
                 displayIndex={index}
-                blocks={snapshot.blocks.filter((block) => block.day === day)}
-                taskFor={(taskId) => snapshot.tasks[taskId]}
                 bands={snapshot.bands[day]}
                 windowStart={snapshot.window.start}
                 windowEnd={snapshot.window.end}
-                draft={snapshot.routineStatus !== "active"}
-                metrics={metrics}
-                columnDay={columnDay}
-                onMove={handleMove}
-                onResize={handleResize}
-                onSelect={setSelectedBlockId}
               />
             ))}
+            {snapshot.blocks.map((block) => {
+              const columnIndex = (WEEK_COLUMN_ORDER as readonly number[]).indexOf(
+                block.day,
+              );
+              return (
+                <RoutineBlock
+                  key={block.id}
+                  block={block}
+                  task={block.taskId === null ? undefined : snapshot.tasks[block.taskId]}
+                  displayIndex={columnIndex >= 0 ? columnIndex : 0}
+                  occupants={snapshot.blocks
+                    .filter((other) => other.id !== block.id && other.day === block.day)
+                    .map((other) => ({ start: other.start, end: other.end }))}
+                  windowStart={snapshot.window.start}
+                  windowEnd={snapshot.window.end}
+                  draft={snapshot.routineStatus !== "active"}
+                  metrics={metrics}
+                  columnDay={columnDay}
+                  onMove={handleMove}
+                  onResize={handleResize}
+                  onSelect={setSelectedBlockId}
+                />
+              );
+            })}
             {showNow ? (
               <div
                 className="nowline"

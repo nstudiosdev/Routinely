@@ -1,19 +1,12 @@
-// One week-grid day: hour cells plus its blocks.
+// One week-grid day: hour cells plus its off-time bands.
 //
-// The grid itself is flat CSS grid (mockup convention: `grid-column`,
-// `grid-row / span`, margin-top/height for 15-minute resolution), so a column
-// is a fragment — the dayname header, 17 hour cells, and the absolutely-…
-// grid-placed blocks for that day.
+// Blocks are rendered once at the WeekGrid level (not per day) so a block that
+// changes day stays the SAME DOM element and can animate between columns.
+// This column is a fragment: the dayname header, 24 hour cells, and the
+// absolutely-… grid-placed off-time bands for that day.
 
-import type { RoutineBlock as RoutineBlockModel } from "../../lib/api-routine.ts";
-import {
-  DAY_END,
-  DAY_LABELS,
-  DAY_START,
-  formatDurationCompact,
-} from "../../lib/slots.ts";
-import RoutineBlock, { blockPlacement, type BlockCallbacks } from "./RoutineBlock.tsx";
-import type { GridMetrics } from "./WeekGrid.tsx";
+import { DAY_END, DAY_LABELS, DAY_START, formatDurationCompact } from "../../lib/slots.ts";
+import { blockPlacement } from "./RoutineBlock.tsx";
 
 export const HOURS = Array.from({ length: 24 }, (_, index) => index);
 
@@ -29,20 +22,14 @@ function todayNumber(): number {
   return new Date().getDay();
 }
 
-export interface DayColumnProps extends BlockCallbacks {
+export interface DayColumnProps {
   day: number;
   displayIndex: number;
-  blocks: RoutineBlockModel[];
-  /** Task lookup for block labels/types (title + obligation/hobby). */
-  taskFor?: (taskId: string) => { title: string; type: "obligation" | "hobby" } | undefined;
   /** Immovable off-time bands active on this day, in minutes. */
   bands?: OfftimeBand[];
   /** The preset's schedulable window; hours outside it are shaded. */
   windowStart?: number;
   windowEnd?: number;
-  draft: boolean;
-  metrics: GridMetrics;
-  columnDay: (displayIndex: number) => number;
 }
 
 function bandTime(minutes: number): string {
@@ -52,17 +39,9 @@ function bandTime(minutes: number): string {
 export default function DayColumn({
   day,
   displayIndex,
-  blocks,
-  taskFor,
   bands = [],
   windowStart = DAY_START,
   windowEnd = DAY_END,
-  draft,
-  metrics,
-  columnDay,
-  onMove,
-  onResize,
-  onSelect,
 }: DayColumnProps): React.ReactElement {
   const today = todayNumber() === day ? " today" : "";
   return (
@@ -101,25 +80,6 @@ export default function DayColumn({
           </div>
         );
       })}
-      {blocks.map((block) => (
-        <RoutineBlock
-          key={block.id}
-          block={block}
-          task={block.taskId === null ? undefined : taskFor?.(block.taskId)}
-          displayIndex={displayIndex}
-          occupants={blocks
-            .filter((other) => other.id !== block.id)
-            .map((other) => ({ start: other.start, end: other.end }))}
-          draft={draft}
-          windowStart={windowStart}
-          windowEnd={windowEnd}
-          metrics={metrics}
-          columnDay={columnDay}
-          onMove={onMove}
-          onResize={onResize}
-          onSelect={onSelect}
-        />
-      ))}
     </>
   );
 }
