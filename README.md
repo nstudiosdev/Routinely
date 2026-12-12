@@ -62,7 +62,7 @@ flowchart LR
 
 | Layer | Choice |
 |---|---|
-| Client | Next.js 16 (App Router), React 19, TypeScript, Tailwind v4 with CSS-variable tokens, Geist and Geist Mono |
+| Client | Next.js 16 (App Router), React 19, TypeScript, hand-written CSS-variable design system, Geist and Geist Mono |
 | API | Cloudflare Workers, TypeScript, `zod` validation, `jose` for session JWTs and Google JWKS |
 | Data | Cloudflare D1 (SQLite) with migrations `0001` to `0004`, KV cache binding, Queues for document summaries |
 | Model access | NVIDIA NIM through the worker gateway; code-level registry of Nemotron text and vision models |
