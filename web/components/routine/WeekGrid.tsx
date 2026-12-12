@@ -69,7 +69,6 @@ import BlockDialog from "./BlockDialog.tsx";
 import RolloverDialog from "./RolloverDialog.tsx";
 import GenerateCTA from "./GenerateCTA.tsx";
 import QuestionsPanel from "./QuestionsPanel.tsx";
-import StatusChip from "./StatusChip.tsx";
 
 /** "HH:MM" → minutes from midnight (NaN-safe fallback to the grid start). */
 function minutesOf(hhmm: string): number {
@@ -967,7 +966,6 @@ export default function WeekGrid(): React.ReactElement {
           </button>
         )}
         <span className="weekbar-spacer" />
-        <StatusChip status={snapshot.routineStatus} version={snapshot.version} />
       </div>
       {snapshot.banner ? (
         <div
