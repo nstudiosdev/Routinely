@@ -46,7 +46,7 @@ export default function TaskCard({
         {isHobby ? "HOBBY" : "OBLIGATION"}
       </span>
       <div className="info">
-        <b>{task.title}</b>
+        <b title={task.title}>{task.title}</b>
         <div className="facts">{factsFor(task)}</div>
         {latestDocument ? <span className="pdf-chip">{latestDocument}</span> : null}
       </div>

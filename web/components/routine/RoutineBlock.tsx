@@ -43,6 +43,8 @@ export interface RoutineBlockProps extends BlockCallbacks {
   draft: boolean;
   metrics: GridMetrics;
   columnDay: (displayIndex: number) => number;
+  /** Past weeks are view-only: no drag, resize or detail dialog. */
+  readOnly?: boolean;
 }
 
 function formatMinutes(minutes: number): string {
@@ -86,12 +88,14 @@ export default function RoutineBlock({
   draft,
   metrics,
   columnDay,
+  readOnly = false,
   onMove,
   onResize,
   onSelect,
 }: RoutineBlockProps): React.ReactElement {
   const [preview, setPreview] = useState<{ day: number; start: number; end: number } | null>(null);
   const [mode, setMode] = useState<"idle" | "drag" | "resize">("idle");
+  const [dragTarget, setDragTarget] = useState<{ day: number; start: number } | null>(null);
   const dayWindow: DayWindow = { start: windowStart, end: windowEnd };
   const gesture = useRef<{
     mode: "drag" | "resize";
@@ -100,6 +104,8 @@ export default function RoutineBlock({
     displayIndex: number;
     clientX: number;
     clientY: number;
+    /** Pointer offset inside the block, so it tracks the grab point 1:1. */
+    grabOffsetY: number;
     moved: boolean;
   } | null>(null);
 
@@ -117,6 +123,9 @@ export default function RoutineBlock({
   const lastPos = useRef<{ left: number; top: number } | null>(null);
   const flipTimer = useRef<number | null>(null);
   const clearTimer = useRef<number | null>(null);
+  /** Visual rect at pointer-up, before the block snaps into its grid slot. */
+  const dropRect = useRef<DOMRect | null>(null);
+  const dropTimer = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const el = elementRef.current;
@@ -126,13 +135,51 @@ export default function RoutineBlock({
     const prevPos = lastPos.current;
     lastPlacement.current = { ...shown };
     lastPos.current = pos;
+
+    // Drop: the block is still painted at the pointer (inline drag transform).
+    // Clear it, measure the committed slot, then glide from the pointer
+    // position into place. This is the magnetic snap the drag needs.
+    const pending = dropRect.current;
+    if (pending !== null) {
+      dropRect.current = null;
+      if (dropTimer.current !== null) {
+        window.clearTimeout(dropTimer.current);
+        dropTimer.current = null;
+      }
+      if (flipTimer.current !== null) {
+        window.clearTimeout(flipTimer.current);
+        flipTimer.current = null;
+      }
+      el.style.transform = "";
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const to = el.getBoundingClientRect();
+        const dx = pending.left - to.left;
+        const dy = pending.top - to.top;
+        if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) {
+          el.style.transition = "none";
+          el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+          void el.offsetWidth;
+          el.style.transition = "transform 280ms cubic-bezier(.22,.61,.36,1)";
+          requestAnimationFrame(() => {
+            el.style.transform = "";
+          });
+          flipTimer.current = window.setTimeout(() => {
+            el.style.transition = "";
+            el.style.willChange = "";
+            flipTimer.current = null;
+          }, 320);
+        }
+      }
+      return;
+    }
+
     if (prev === null || prevPos === null) return;
     const dayChanged = prev.day !== shown.day;
     const timeChanged = prev.start !== shown.start || prev.end !== shown.end;
     if (!dayChanged && !timeChanged) return;
-    // While dragging, vertical moves must track the pointer with no lag; only
-    // a horizontal column hop animates.
-    if (gesture.current !== null && !dayChanged) return;
+    // A non-drag placement change (dialog edit, server reflow) eases into its
+    // new slot; a live drag is handled by the inline transform instead.
+    if (gesture.current !== null) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const dx = prevPos.left - pos.left;
     const dy = prevPos.top - pos.top;
@@ -144,8 +191,7 @@ export default function RoutineBlock({
     el.style.transition = "none";
     el.style.transform = `translate(${dx}px, ${dy}px)`;
     void el.offsetWidth;
-    // A live drag should keep up with the pointer; committed edits can breathe.
-    const ms = gesture.current !== null ? 150 : 220;
+    const ms = 220;
     el.style.transition = `transform ${ms}ms cubic-bezier(.22,.61,.36,1)`;
     el.style.transform = "";
     flipTimer.current = window.setTimeout(() => {
@@ -171,9 +217,29 @@ export default function RoutineBlock({
     () => () => {
       if (flipTimer.current !== null) window.clearTimeout(flipTimer.current);
       if (clearTimer.current !== null) window.clearTimeout(clearTimer.current);
+      if (dropTimer.current !== null) window.clearTimeout(dropTimer.current);
     },
     [],
   );
+
+  /** Ease an inline drag transform back to the committed grid position. */
+  function settleDrag(ms = 240): void {
+    const el = elementRef.current;
+    if (el === null) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      el.style.transition = "";
+      el.style.transform = "";
+      return;
+    }
+    el.style.transition = `transform ${ms}ms cubic-bezier(.22,.61,.36,1)`;
+    el.style.transform = "";
+    if (flipTimer.current !== null) window.clearTimeout(flipTimer.current);
+    flipTimer.current = window.setTimeout(() => {
+      el.style.transition = "";
+      el.style.willChange = "";
+      flipTimer.current = null;
+    }, ms + 40);
+  }
 
   function schedulePreviewClear(): void {
     if (clearTimer.current !== null) window.clearTimeout(clearTimer.current);
@@ -188,7 +254,15 @@ export default function RoutineBlock({
     nextMode: "drag" | "resize",
     edge: ResizeEdge,
   ): void {
+    if (readOnly) return;
     (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
+    const el = elementRef.current;
+    if (nextMode === "drag" && el !== null) {
+      el.style.transition = "none";
+      el.style.transform = "";
+      el.style.willChange = "transform";
+    }
+    const rect = el?.getBoundingClientRect() ?? null;
     gesture.current = {
       mode: nextMode,
       edge,
@@ -196,6 +270,7 @@ export default function RoutineBlock({
       displayIndex,
       clientX: event.clientX,
       clientY: event.clientY,
+      grabOffsetY: rect === null ? 0 : event.clientY - rect.top,
       moved: false,
     };
     setMode(nextMode);
@@ -213,15 +288,28 @@ export default function RoutineBlock({
       current.moved = true;
     }
     if (current.mode === "drag") {
+      const el = elementRef.current;
+      if (el !== null) {
+        el.style.transition = "none";
+        el.style.transform = `translate3d(${event.clientX - current.clientX}px, ${
+          event.clientY - current.clientY
+        }px, 0)`;
+      }
       const targetDay = columnDay(metrics.columnIndexAt(event.clientX));
-      const start = snap15(metrics.toMinutes(event.clientY) - duration / 2);
+      const start = snap15(
+        metrics.toMinutes(event.clientY - current.grabOffsetY),
+      );
       const { day, start: clamped } = applyDrag(
         { day: current.origin.day, start: current.origin.start, duration },
         start - current.origin.start,
         targetDay - current.origin.day,
         dayWindow,
       );
-      setPreview({ day, start: clamped, end: clamped + duration });
+      setDragTarget((previous) =>
+        previous !== null && previous.day === day && previous.start === clamped
+          ? previous
+          : { day, start: clamped },
+      );
     } else {
       const proposed = snap15(metrics.toMinutes(event.clientY));
       const clamped = clampResize(
@@ -244,26 +332,52 @@ export default function RoutineBlock({
     const current = gesture.current;
     gesture.current = null;
     setMode("idle");
+    setDragTarget(null);
     if (!current) return;
     if (current.mode === "drag" && !current.moved) {
       // A click, not a drag: open the detail dialog instead of persisting a
       // no-op move.
+      const el = elementRef.current;
+      if (el !== null) {
+        el.style.transition = "";
+        el.style.transform = "";
+        el.style.willChange = "";
+      }
       setPreview(null);
       onSelect?.(block.id);
       return;
     }
     if (current.mode === "drag") {
       const targetDay = columnDay(metrics.columnIndexAt(event.clientX));
-      const start = snap15(metrics.toMinutes(event.clientY) - duration / 2);
+      const start = snap15(
+        metrics.toMinutes(event.clientY - current.grabOffsetY),
+      );
       const { day, start: clamped } = applyDrag(
         { day: current.origin.day, start: current.origin.start, duration },
         start - current.origin.start,
         targetDay - current.origin.day,
         dayWindow,
       );
-      setPreview({ day, start: clamped, end: clamped + duration });
+      if (day === block.day && clamped === block.start) {
+        // Dropped back on its own slot: glide home, no write.
+        settleDrag(240);
+        return;
+      }
+      const el = elementRef.current;
+      if (el !== null) {
+        dropRect.current = el.getBoundingClientRect();
+        if (dropTimer.current !== null) window.clearTimeout(dropTimer.current);
+        // Safety net for an ignored drop (e.g. a past day): if the parent
+        // never re-places the block, ease it back instead of leaving it off-slot.
+        dropTimer.current = window.setTimeout(() => {
+          if (dropRect.current !== null) {
+            dropRect.current = null;
+            settleDrag(200);
+          }
+          dropTimer.current = null;
+        }, 350);
+      }
       onMove(block.id, day, clamped);
-      schedulePreviewClear();
     } else {
       const proposed = snap15(metrics.toMinutes(event.clientY));
       const clamped = clampResize(
@@ -296,73 +410,109 @@ export default function RoutineBlock({
     status === "done" ? " done" : status === "overdue" ? " overdue" : "";
   const className = `block ${taskClass}${sizeClass}${draft ? " draft" : ""}${
     mode === "drag" ? " dragging" : ""
-  }${mode === "resize" ? " resizing" : ""}${statusClass}`;
+  }${mode === "resize" ? " resizing" : ""}${readOnly ? " readonly" : ""}${statusClass}`;
+
+  const ghostPlacement =
+    dragTarget === null
+      ? null
+      : blockPlacement(
+          columnForDay(dragTarget.day),
+          dragTarget.start,
+          dragTarget.start + duration,
+        );
 
   return (
-    <div
-      ref={elementRef}
-      className={className}
-      role="button"
-      tabIndex={0}
-      aria-label={`${label} block ${formatMinutes(shown.start)} to ${formatMinutes(shown.end)}${
-        status === "done" ? ", done" : status === "overdue" ? ", overdue" : ""
-      }`}
-      data-block-id={block.id}
-      data-day={shown.day}
-      data-start={shown.start}
-      style={{
-        gridColumn: placement.gridColumn,
-        gridRow: placement.gridRow,
-        marginTop: placement.marginTop,
-        height: placement.height,
-      }}
+    <>
+      {ghostPlacement !== null ? (
+        <div
+          aria-hidden="true"
+          className="block-ghost"
+          style={{
+            gridColumn: ghostPlacement.gridColumn,
+            gridRow: ghostPlacement.gridRow,
+            marginTop: ghostPlacement.marginTop,
+            height: ghostPlacement.height,
+          }}
+        />
+      ) : null}
+      <div
+        ref={elementRef}
+        className={className}
+        role="button"
+        tabIndex={readOnly ? -1 : 0}
+        aria-disabled={readOnly || undefined}
+        aria-label={`${label} block ${formatMinutes(shown.start)} to ${formatMinutes(shown.end)}, ${durationLabel}${
+          status === "done" ? ", done" : status === "overdue" ? ", overdue" : ""
+        }${readOnly ? ", read-only" : ""}`}
+        title={label}
+        data-block-id={block.id}
+        data-day={shown.day}
+        data-start={shown.start}
+        style={{
+          gridColumn: placement.gridColumn,
+          gridRow: placement.gridRow,
+          marginTop: placement.marginTop,
+          height: placement.height,
+        }}
       onPointerDown={(event) => beginGesture(event, "drag", "start")}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={() => {
         gesture.current = null;
         setPreview(null);
+        setDragTarget(null);
         setMode("idle");
+        settleDrag(180);
+        if (dropTimer.current !== null) {
+          window.clearTimeout(dropTimer.current);
+          dropTimer.current = null;
+        }
+        dropRect.current = null;
       }}
     >
-      <div
-        aria-hidden
-        data-resize="start"
-        title="Drag to resize start"
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          right: 0,
-          height: 8,
-          cursor: "ns-resize",
-          zIndex: 3,
-        }}
-        onPointerDown={(event) => beginGesture(event, "resize", "start")}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-      />
+      {readOnly ? null : (
+        <div
+          aria-hidden
+          data-resize="start"
+          title="Drag to resize start"
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 8,
+            cursor: "ns-resize",
+            zIndex: 3,
+          }}
+          onPointerDown={(event) => beginGesture(event, "resize", "start")}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+        />
+      )}
       <div className="n">{label}</div>
       <span className="t">
         {durationLabel}
       </span>
-      <div
-        aria-hidden
-        data-resize="end"
-        title="Drag to resize end"
-        style={{
-          position: "absolute",
-          bottom: 0,
-          left: 0,
-          right: 0,
-          height: 8,
-          cursor: "ns-resize",
-          zIndex: 3,
-        }}
-        onPointerDown={(event) => beginGesture(event, "resize", "end")}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-      />
-    </div>
+      {readOnly ? null : (
+        <div
+          aria-hidden
+          data-resize="end"
+          title="Drag to resize end"
+          style={{
+            position: "absolute",
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: 8,
+            cursor: "ns-resize",
+            zIndex: 3,
+          }}
+          onPointerDown={(event) => beginGesture(event, "resize", "end")}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+        />
+      )}
+      </div>
+    </>
   );
 }

@@ -20,7 +20,7 @@ import TaskDialog, { type DialogMode } from "./TaskDialog.tsx";
 import ConfirmDelete from "./ConfirmDelete.tsx";
 import { useRoutineRefresh } from "../routine/RefreshProvider.tsx";
 
-export default function TasksPanel(): React.ReactElement {
+export default function TasksPanel({ weekStart }: { weekStart?: string }): React.ReactElement {
   const { refresh } = useRoutineRefresh();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [latestDocuments, setLatestDocuments] = useState<Record<string, string>>({});
@@ -129,6 +129,7 @@ export default function TasksPanel(): React.ReactElement {
         />
       ) : null}
       <QuickAdd
+        weekStart={weekStart}
         onAdded={(task) => {
           setTasks((previous) => [task, ...previous]);
           refresh();

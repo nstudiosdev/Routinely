@@ -135,9 +135,10 @@ export async function reflowRoutine(
   env: Env,
   routineId: string,
   settings: Record<string, unknown>,
+  weekStart: string | null = null,
 ): Promise<ReflowResult> {
   const window = schedulableWindow(settings);
-  const blocks = await listScheduleBlocks(env, routineId);
+  const blocks = await listScheduleBlocks(env, routineId, weekStart);
   if (blocks.length === 0) {
     return { applied: true, moved: 0, kept: 0, unplaced: 0 };
   }

@@ -323,6 +323,8 @@ export default function ChatPane(): React.ReactElement {
   const { refresh } = useRoutineRefresh();
   const [snapshot, setSnapshot] = useState<ChatPaneSnapshot>(INITIAL_SNAPSHOT);
   const [images, setImages] = useState<ChatImage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [focusTick, setFocusTick] = useState(0);
   const [controller] = useState<ChatPaneController>(() =>
     createChatController({
       streamChat: defaultStreamChat,
@@ -355,20 +357,17 @@ export default function ChatPane(): React.ReactElement {
 
   async function handleSend(message: string): Promise<void> {
     await controller.send(message, images);
-    // Keep attachments on failure so the user can retry or remove them.
-    if (controller.getSnapshot().error === null) setImages([]);
+    // A settled send clears the draft and attachments; a failure keeps both so
+    // the user can retry or remove them.
+    if (controller.getSnapshot().error === null) {
+      setDraft("");
+      setImages([]);
+    }
   }
 
   return (
     <>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          padding: "12px 14px 0",
-        }}
-      >
+      <div className="chat-toolbar">
         <ModelSelector
           value={snapshot.model}
           onSelect={(model) => controller.setModel(model)}
@@ -384,17 +383,29 @@ export default function ChatPane(): React.ReactElement {
         streaming={snapshot.streaming}
         activity={snapshot.activity}
         progress={snapshot.progress}
+        onSuggestion={(prompt) => {
+          setDraft(prompt);
+          setFocusTick((tick) => tick + 1);
+        }}
       />
       {snapshot.error !== null ? (
-        <div role="alert" className="add-err" style={{ margin: "0 14px 8px" }}>
-          {snapshot.error}{" "}
+        <div role="alert" className="chat-note">
+          <p>{snapshot.error}</p>
           <button type="button" onClick={() => controller.dismissNotices()}>
             Dismiss
           </button>
         </div>
       ) : null}
-      <ImageAttach images={images} onChange={setImages} disabled={snapshot.sending} />
-      <Composer sending={snapshot.sending} onSend={(message) => void handleSend(message)} />
+      <Composer
+        value={draft}
+        onChange={setDraft}
+        sending={snapshot.sending}
+        onSend={(message) => void handleSend(message)}
+        focusSignal={focusTick}
+        attachments={
+          <ImageAttach images={images} onChange={setImages} disabled={snapshot.sending} />
+        }
+      />
     </>
   );
 }

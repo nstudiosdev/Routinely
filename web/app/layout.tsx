@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import PanelController from "../components/shell/PanelController";
 import ChatPane from "../components/chat/ChatPane";
 import { RefreshProvider } from "../components/routine/RefreshProvider";
@@ -16,14 +16,27 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// The italic serif is the one expressive voice in the interface: index
+// numbers, week labels, deadlines and derived values. Everything else stays
+// Geist so the planner reads quietly.
+const instrumentSerif = Instrument_Serif({
+  variable: "--font-instrument-serif",
+  subsets: ["latin"],
+  weight: "400",
+  style: "italic",
+});
+
 export const metadata: Metadata = {
-  title: "Routine Creator",
-  description: "AI-assisted weekly routine planner",
+  title: "Routinely",
+  description: "A gentler weekly routine planner.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html
+      lang="en"
+      className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable} h-full antialiased`}
+    >
       <body className="min-h-full flex flex-col">
         <AuthProvider>
           <RequireAuth>

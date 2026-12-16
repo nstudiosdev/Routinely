@@ -131,6 +131,19 @@ describe("GET /api/routines/latest", () => {
     ]);
   });
 
+  it("accepts a block that ends at midnight (24:00)", async () => {
+    const { routineId, taskId } = await seedFixture();
+    await insertScheduleBlocks(env, routineId, [
+      { id: "blk-late", taskId, day: 6, start: "22:30", end: "24:00", kind: "flexible" },
+    ]);
+
+    const result = await get("/api/routines/latest");
+
+    expect(result.status).toBe(200);
+    const blocks = result.body.blocks as Array<{ id: string; end: number }>;
+    expect(blocks.find((block) => block.id === "blk-late")?.end).toBe(1440);
+  });
+
   it("with no routine → 200 status none and an empty block list (NOT 404)", async () => {
     const result = await get("/api/routines/latest");
 

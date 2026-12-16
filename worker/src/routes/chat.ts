@@ -115,7 +115,7 @@ const dayEndSchema = z
   );
 
 const createTaskSchema = z.object({
-  title: z.string().min(1).max(500),
+  title: z.string().min(1).max(120),
   type: taskTypeSchema,
   // Models see BOTH naming styles (tool args vs stored fields) and use either;
   // accept both so a correct number is never silently dropped.
@@ -128,14 +128,14 @@ const createTaskSchema = z.object({
 const updateTaskSchema = z
   .object({
     id: z.string().min(1).max(64),
-    title: z.string().min(1).max(500).optional(),
-    description: z.string().max(8_000).optional(),
+    title: z.string().min(1).max(120).optional(),
+    description: z.string().max(2_000).optional(),
     type: taskTypeSchema.optional(),
     source: z.enum(["manual", "education", "work"]).optional(),
     estHoursPerWeek: z.number().min(0).optional(),
     estMinutesPerDay: z.number().min(0).optional(),
     deadline: z.string().nullable().optional(),
-    acceptanceCriteria: z.string().nullable().optional(),
+    acceptanceCriteria: z.string().max(200).nullable().optional(),
     proofType: z.string().nullable().optional(),
   })
   .strict();
@@ -143,7 +143,7 @@ const updateTaskSchema = z
 const idSchema = z.object({ id: z.string().min(1).max(64) });
 
 const createOfftimeSchema = z.object({
-  title: z.string().min(1).max(500),
+  title: z.string().min(1).max(80),
   recurRule: z.string().min(1).max(500),
   startTime: hhmmSchema,
   durationMinutes: z.number().int().min(1),
@@ -154,7 +154,7 @@ const createOfftimeSchema = z.object({
 const updateOfftimeSchema = z
   .object({
     id: z.string().min(1).max(64),
-    title: z.string().min(1).max(500).optional(),
+    title: z.string().min(1).max(80).optional(),
     recurRule: z.string().min(1).max(500).optional(),
     startTime: hhmmSchema.optional(),
     durationMinutes: z.number().int().min(1).optional(),
@@ -185,7 +185,7 @@ const clearEverythingSchema = z.object({
 
 /** The exact refusal the model sees (and can read verbatim to the user). */
 const CLEAR_EVERYTHING_REFUSAL =
-  "clear_everything requires confirm: true — this deletes ALL tasks, off-times, routines, milestones and settings";
+  "clear_everything requires confirm: true — this deletes ALL tasks, commitments, routines, milestones and settings";
 
 function validationMessage(error: z.ZodError): string {
   return error.issues
@@ -318,8 +318,8 @@ const TOOL_TABLE = `Tools (args in braces; all fields required unless marked ?):
 - move_block {blockId, day, startMinutes} — day: ${DAY_HELP}; startMinutes counts from midnight on a 15-minute grid.
 - resize_block {blockId, startMinutes?, endMinutes?}
 - reset_routine {} — remove ALL routine versions and their blocks; the schedule grid goes back to its empty state. Use this whenever the user wants to remove/delete/clear the routine.
-- clear_everything {confirm: true} — DESTRUCTIVE: deletes ALL user data (tasks, off-times, routines, milestones, settings). Only when the user explicitly asks to clear/wipe/start over.
-- generate_routine {} — generate a brand-new draft routine from the user's tasks, off-times and profile. Use this for "make me a new routine" (including right after reset_routine). It may come back with questions instead of a routine.
+- clear_everything {confirm: true} - DESTRUCTIVE: deletes ALL user data (tasks, commitments, routines, milestones, settings). Only when the user explicitly asks to clear/wipe/start over.
+- generate_routine {} - generate a brand-new draft routine from the user's tasks, commitments and profile. Use this for "make me a new routine" (including right after reset_routine). It may come back with questions instead of a routine.
 - regenerate_routine {} — create a new version of the latest routine (keeps the old one).
 - accept_routine {} — make the latest routine the active one.
 - create_task {title, type, hoursPerWeek?, minutesPerDay?} — type: "obligation" | "hobby". Hobbies are usually given in minutes per day ("30 minutes per day" → minutesPerDay: 30); obligations in hours per week.
@@ -331,8 +331,9 @@ const TOOL_TABLE = `Tools (args in braces; all fields required unless marked ?):
 - tick_milestone {id, done} — done: true or false.
 - update_available_hours {start, end} — "HH:MM" edges of the available-hours window.
 
-Off-time edits — follow this exactly:
-- Off-times in the context carry \`id\` values. To CHANGE an existing off-time (different days, times, duration, title), call \`update_offtime\` with its id — never create a second frame for the same commitment. Use \`create_offtime\` only for a genuinely new commitment. Use \`delete_offtime\` to remove one.
+Commitment edits - follow this exactly:
+- Commitments in the context carry \`id\` values. To CHANGE an existing commitment (different days, times, duration, title), call \`update_offtime\` with its id - never create a second frame for the same commitment. Use \`create_offtime\` only for a genuinely new commitment. Use \`delete_offtime\` to remove one.
+- Keep titles legible on the grid: task titles at most 120 characters, commitment titles at most 80.
 - Day codes for recurRule: SU=Sunday, MO=Monday, TU=Tuesday, WE=Wednesday, TH=Thursday, FR=Friday, SA=Saturday — e.g. "Sunday to Tuesday" → FREQ=WEEKLY;BYDAY=SU,MO,TU. Always send the full rule: FREQ=WEEKLY;BYDAY=<days>.`;
 
 /**
@@ -488,10 +489,10 @@ async function runTool(
         {
           deleted: cleared,
           note:
-            "all tasks, off-times, routines, milestones and settings were deleted; " +
+            "all tasks, commitments, routines, milestones and settings were deleted; " +
             "the schedule grid and task list are now empty",
         },
-        `deleted everything (${cleared.tasks} tasks, ${cleared.offtimes} off-times, ` +
+        `deleted everything (${cleared.tasks} tasks, ${cleared.offtimes} commitments, ` +
           `${cleared.routines} routines, ${cleared.blocks} blocks, ` +
           `${cleared.milestones} milestones, ${cleared.documents} documents, ` +
           `${cleared.milestoneDocuments} proof docs, ${cleared.feedback} feedback)`,
@@ -621,7 +622,7 @@ async function runTool(
         // Fenced `error: …` for the model; no row, so no `changes` entry.
         throw new HttpError(
           409,
-          `an off-time titled "${a.title}" already exists (id ${existing.id}). Use update_offtime with that id instead.`,
+          `a commitment titled "${a.title}" already exists (id ${existing.id}). Use update_offtime with that id instead.`,
         );
       }
       const fixedEvent = await insertFixedEvent(env, {
@@ -634,7 +635,7 @@ async function runTool(
       });
       return ok(
         { fixedEvent: { id: fixedEvent.id, title: fixedEvent.title } },
-        `created off-time "${fixedEvent.title}"`,
+        `created commitment "${fixedEvent.title}"`,
       );
     }
     case "update_offtime": {
@@ -655,7 +656,7 @@ async function runTool(
       if (fixedEvent === null) throw new HttpError(404, "fixed event not found");
       return ok(
         { fixedEvent: { id: fixedEvent.id, title: fixedEvent.title } },
-        `updated off-time "${fixedEvent.title}"`,
+        `updated commitment "${fixedEvent.title}"`,
       );
     }
     case "delete_offtime": {
@@ -663,7 +664,7 @@ async function runTool(
       if (!(await deleteFixedEvent(env, a.id))) {
         throw new HttpError(404, "fixed event not found");
       }
-      return ok({ id: a.id }, `deleted off-time ${a.id}`);
+      return ok({ id: a.id }, `deleted commitment ${a.id}`);
     }
     case "tick_milestone": {
       const a = parseArgs(tickMilestoneSchema, args);

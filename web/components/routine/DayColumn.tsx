@@ -18,10 +18,6 @@ export interface OfftimeBand {
   end: number;
 }
 
-function todayNumber(): number {
-  return new Date().getDay();
-}
-
 export interface DayColumnProps {
   day: number;
   displayIndex: number;
@@ -30,6 +26,8 @@ export interface DayColumnProps {
   /** The preset's schedulable window; hours outside it are shaded. */
   windowStart?: number;
   windowEnd?: number;
+  /** True only for the actual today inside the current calendar week. */
+  isToday?: boolean;
 }
 
 function bandTime(minutes: number): string {
@@ -42,8 +40,9 @@ export default function DayColumn({
   bands = [],
   windowStart = DAY_START,
   windowEnd = DAY_END,
+  isToday = false,
 }: DayColumnProps): React.ReactElement {
-  const today = todayNumber() === day ? " today" : "";
+  const today = isToday ? " today" : "";
   return (
     <>
       {HOURS.map((hour) => {

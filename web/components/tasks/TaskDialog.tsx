@@ -24,6 +24,7 @@ import {
   type UpdateTaskPatch,
 } from "../../lib/api-tasks.ts";
 import { extractDocument, UnsupportedDocumentError } from "../../lib/extract.ts";
+import { ACCEPTANCE_MAX, TASK_TITLE_MAX } from "../../lib/limits.ts";
 
 export type DialogTaskType = "obligation" | "hobby";
 
@@ -267,6 +268,7 @@ export default function TaskDialog({
             <input
               id="fTitle"
               type="text"
+              maxLength={TASK_TITLE_MAX}
               value={fields.title}
               onChange={(event) =>
                 setFields((previous) => ({ ...previous, title: event.target.value }))
@@ -313,6 +315,7 @@ export default function TaskDialog({
               <input
                 id="fCrit"
                 type="text"
+                maxLength={ACCEPTANCE_MAX}
                 placeholder="e.g. 3 problems solved"
                 value={fields.acceptanceCriteria}
                 onChange={(event) =>

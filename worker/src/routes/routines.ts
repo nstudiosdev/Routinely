@@ -18,6 +18,7 @@ import {
   insertScheduleBlocks,
   listBlockSubmissionsBetween,
   listScheduleBlocks,
+  listWeekStarts,
   setBlockSubmission,
   type NewScheduleBlock,
   type ScheduleBlockRecord,
@@ -110,6 +111,11 @@ const setBlockBodySchema = z.object({
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Body for seeding an empty board week from the template or the prior week. */
+const seedWeekBodySchema = z.object({
+  source: z.enum(["template", "previous"]).optional(),
+});
+
 /** Body accepted by `PUT /api/routines/:id/blocks/:blockId/submission`. */
 const submissionBodySchema = z.object({
   day: z.string().regex(DAY_PATTERN, "must be YYYY-MM-DD"),
@@ -122,6 +128,7 @@ const createBlockBodySchema = z.object({
   day: z.number().int().min(MIN_DAY_OF_WEEK).max(MAX_DAY_OF_WEEK),
   startMinutes: z.number().int(),
   endMinutes: z.number().int(),
+  weekStart: z.string().regex(DAY_PATTERN, "must be YYYY-MM-DD").optional(),
 });
 
 function validationMessage(error: z.ZodError): string {
@@ -662,11 +669,13 @@ async function markUnrealistic(
 // Routine read + block save (Next.js client Task 1) ---------------------------
 
 /** 'HH:MM' → minutes since midnight (stored rows are HH:MM by construction). */
-function hhmmToMinutes(hhmm: string): number {
+function hhmmToMinutes(hhmm: string, allowEndOfDay = false): number {
   const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
   if (match === null) throw new HttpError(500, "stored block has an invalid time");
   const hours = Number(match[1]);
   const minutes = Number(match[2]);
+  // A block may END at midnight ("24:00" → 1440), but never START there.
+  if (allowEndOfDay && hours === 24 && minutes === 0) return 24 * 60;
   if (hours > 23 || minutes > 59) {
     throw new HttpError(500, "stored block has an invalid time");
   }
@@ -695,7 +704,7 @@ function toBlockView(row: ScheduleBlockRecord): RoutineBlockView {
     taskId: row.taskId,
     day: row.day,
     start: hhmmToMinutes(row.start),
-    end: hhmmToMinutes(row.end),
+    end: hhmmToMinutes(row.end, true),
     kind: row.kind,
   };
 }
@@ -712,17 +721,109 @@ function toGeneratedBlockView(block: NewScheduleBlock): RoutineBlockView {
     taskId: block.taskId,
     day: block.day,
     start: hhmmToMinutes(block.start),
-    end: hhmmToMinutes(block.end),
+    end: hhmmToMinutes(block.end, true),
     kind: block.kind,
   };
 }
 
 /**
- * `GET /api/routines/latest` → the highest-version routine with its blocks in
- * grid (minutes) shape. No routine yet → `200 { status: 'none', blocks: [] }`
- * (empty state, NOT 404 — the grid renders its Generate CTA from this).
+ * Copies the routine template into an empty week. Used only for the CURRENT
+ * board week (new/future weeks stay empty until explicitly seeded).
  */
-async function getLatestRoutine(env: Env): Promise<Response> {
+async function materializeWeek(
+  env: Env,
+  routineId: string,
+  weekStart: string,
+): Promise<ScheduleBlockRecord[]> {
+  const existing = await listScheduleBlocks(env, routineId, weekStart);
+  if (existing.length > 0) return existing;
+  const template = await listScheduleBlocks(env, routineId);
+  if (template.length === 0) return [];
+  await insertScheduleBlocks(
+    env,
+    routineId,
+    template.map((block) => ({
+      id: crypto.randomUUID(),
+      taskId: block.taskId,
+      day: block.day,
+      start: block.start,
+      end: block.end,
+      kind: block.kind,
+      weekStart,
+    })),
+  );
+  return listScheduleBlocks(env, routineId, weekStart);
+}
+
+/**
+ * `POST /api/routines/:id/weeks/:weekStart/seed` `{ source?: 'template' |
+ * 'previous' }` — fills an EMPTY week explicitly. `template` copies the
+ * routine's base plan; `previous` copies the week seven days earlier (falling
+ * back to the template when that week is empty). Idempotent: a week that
+ * already has blocks is returned untouched.
+ */
+async function seedWeekRoute(
+  request: Request,
+  env: Env,
+  routineId: string,
+  weekStart: string,
+): Promise<Response> {
+  if (!DAY_PATTERN.test(weekStart)) {
+    throw new HttpError(422, "weekStart: must be YYYY-MM-DD");
+  }
+  if ((await getRoutine(env, routineId)) === null) {
+    throw new HttpError(404, "routine not found");
+  }
+  const existing = await listScheduleBlocks(env, routineId, weekStart);
+  if (existing.length > 0) {
+    return Response.json({ blocks: existing.map(toBlockView) });
+  }
+  const parsed = seedWeekBodySchema.safeParse(await parseOptionalBody(request));
+  if (!parsed.success) throw new HttpError(422, validationMessage(parsed.error));
+  const source = parsed.data.source ?? "template";
+
+  let sourceBlocks = await listScheduleBlocks(env, routineId);
+  if (source === "previous") {
+    const previous = new Date(`${weekStart}T00:00:00Z`);
+    previous.setUTCDate(previous.getUTCDate() - 7);
+    const previousStart = previous.toISOString().slice(0, 10);
+    const previousBlocks = await listScheduleBlocks(env, routineId, previousStart);
+    if (previousBlocks.length > 0) sourceBlocks = previousBlocks;
+  }
+  if (sourceBlocks.length === 0) {
+    return Response.json({ blocks: [] });
+  }
+  await insertScheduleBlocks(
+    env,
+    routineId,
+    sourceBlocks.map((block) => ({
+      id: crypto.randomUUID(),
+      taskId: block.taskId,
+      day: block.day,
+      start: block.start,
+      end: block.end,
+      kind: block.kind,
+      weekStart,
+    })),
+  );
+  const blocks = await listScheduleBlocks(env, routineId, weekStart);
+  return Response.json({ blocks: blocks.map(toBlockView) }, { status: 201 });
+}
+
+/**
+ * `GET /api/routines/latest` → the highest-version routine with its blocks in
+ * grid (minutes) shape. `?week_start=YYYY-MM-DD` returns that week's private
+ * block copies (possibly none — a new week starts empty); without it, the
+ * weekly template is returned. No routine yet → `200 { status: 'none',
+ * blocks: [] }` (empty state, NOT 404 — the grid renders its Generate CTA).
+ */
+async function getLatestRoutine(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const weekStart = url.searchParams.get("week_start");
+  const seed = url.searchParams.get("seed");
+  if (weekStart !== null && !DAY_PATTERN.test(weekStart)) {
+    throw new HttpError(422, "week_start: must be YYYY-MM-DD");
+  }
   // Same narrow latest-version lookup style as `routes/chat.ts`.
   const row = await env.DB.prepare(
     "SELECT id, version, status FROM routines ORDER BY version DESC LIMIT 1",
@@ -731,7 +832,16 @@ async function getLatestRoutine(env: Env): Promise<Response> {
   if (row === null) {
     return Response.json({ routineId: null, version: null, status: "none", blocks: [] });
   }
-  const blocks = await listScheduleBlocks(env, row.id);
+  let blocks =
+    weekStart === null
+      ? await listScheduleBlocks(env, row.id)
+      : await listScheduleBlocks(env, row.id, weekStart);
+  // The current board week is allowed to auto-fill from the routine template;
+  // future weeks stay empty until the user seeds them. `seed=template` is sent
+  // only by the client when it is looking at today's window.
+  if (weekStart !== null && seed === "template" && blocks.length === 0) {
+    blocks = await materializeWeek(env, row.id, weekStart);
+  }
   return Response.json({
     routineId: row.id,
     version: row.version,
@@ -761,8 +871,28 @@ async function applyWindow(env: Env, session: Session): Promise<Response> {
     });
   }
   const settings = await getProfileSettings(env, session.sub);
-  const result = await reflowRoutine(env, row.id, settings);
-  return Response.json(result);
+  const weeks = await listWeekStarts(env, row.id);
+  if (weeks.length === 0) {
+    return Response.json({
+      applied: false,
+      reason: "no_routine",
+      moved: 0,
+      kept: 0,
+      unplaced: 0,
+    });
+  }
+  // Every week bucket (template + materialised weeks) reflows independently,
+  // so a profile change never leaves a week showing blocks inside sleep.
+  let moved = 0;
+  let kept = 0;
+  let unplaced = 0;
+  for (const week of weeks) {
+    const result = await reflowRoutine(env, row.id, settings, week);
+    moved += result.moved;
+    kept += result.kept;
+    unplaced += result.unplaced;
+  }
+  return Response.json({ applied: true, moved, kept, unplaced });
 }
 
 /**
@@ -799,8 +929,9 @@ async function patchBlock(
     await resizeBlock(env, blockId, parsed.data.startMinutes, parsed.data.endMinutes, window);
   }
   // Fresh re-read after the ops write (the move/resize may have scanned to a
-  // different slot or day than the request named).
-  const blocks = await listScheduleBlocks(env, routineId);
+  // different slot or day than the request named). Scope it to the block's own
+  // week so a template row and its week copies never mix.
+  const blocks = await listScheduleBlocks(env, routineId, block.weekStart);
   const updated = blocks.find((row) => row.id === blockId);
   if (updated === undefined) throw new HttpError(404, "block not found");
   return Response.json({ block: toBlockView(updated) });
@@ -836,7 +967,7 @@ async function putBlock(
     parsed.data.endMinutes,
     window,
   );
-  const blocks = await listScheduleBlocks(env, routineId);
+  const blocks = await listScheduleBlocks(env, routineId, block.weekStart);
   const updated = blocks.find((row) => row.id === blockId);
   if (updated === undefined) throw new HttpError(404, "block not found");
   return Response.json({ block: toBlockView(updated) });
@@ -921,6 +1052,7 @@ async function createBlockRoute(
     routine = { id: created.id, version: created.version };
   }
   const window = windowFromSettings(await getProfileSettings(env, session.sub));
+  const weekStart = parsed.data.weekStart ?? null;
   const block = await createBlock(
     env,
     routine.id,
@@ -929,6 +1061,7 @@ async function createBlockRoute(
     parsed.data.startMinutes,
     parsed.data.endMinutes,
     window,
+    weekStart,
   );
   return Response.json(
     { routineId: routine.id, version: routine.version, block: toBlockView(block) },
@@ -945,6 +1078,7 @@ const GENERATE_PATH = /^\/api\/routines\/generate$/;
 const APPLY_WINDOW_PATH = /^\/api\/routines\/apply-window$/;
 const SUBMISSIONS_PATH = /^\/api\/routines\/submissions$/;
 const BLOCK_CREATE_PATH = /^\/api\/routines\/blocks$/;
+const WEEK_SEED_PATH = /^\/api\/routines\/([^/]+)\/weeks\/([^/]+)\/seed$/;
 const LATEST_PATH = /^\/api\/routines\/latest$/;
 const SUBMISSION_PUT_PATH =
   /^\/api\/routines\/([^/]+)\/blocks\/([^/]+)\/submission$/;
@@ -997,7 +1131,7 @@ export async function handleRoutines(request: Request, env: Env): Promise<Respon
     return getSubmissions(request, env);
   }
   if (request.method === "GET" && LATEST_PATH.test(pathname)) {
-    return getLatestRoutine(env);
+    return getLatestRoutine(request, env);
   }
   if (request.method === "PATCH") {
     const blockPatch = BLOCK_PATCH_PATH.exec(pathname);
@@ -1018,6 +1152,10 @@ export async function handleRoutines(request: Request, env: Env): Promise<Respon
   if (request.method === "POST") {
     if (BLOCK_CREATE_PATH.test(pathname)) {
       return createBlockRoute(request, env, session);
+    }
+    const weekSeed = WEEK_SEED_PATH.exec(pathname);
+    if (weekSeed !== null) {
+      return seedWeekRoute(request, env, weekSeed[1], weekSeed[2]);
     }
     if (GENERATE_PATH.test(pathname)) return generateRoutine(request, env, session);
     if (APPLY_WINDOW_PATH.test(pathname)) return applyWindow(env, session);

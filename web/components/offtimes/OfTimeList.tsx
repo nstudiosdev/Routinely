@@ -1,8 +1,7 @@
-// Off-timing frames with the mockup's animated removal: the frame
-// fades/slides out while surviving siblings FLIP-glide into place
-// (transform-only), mirroring the mockup's `removeTask` (fade + FLIP,
-// `prefers-reduced-motion` bypass) — the same treatment `TaskList` gives
-// task cards.
+// Commitment rows: a clock column, the label with the days it repeats on,
+// any buffers, and quiet row actions. Removal keeps the mockup's fade + FLIP
+// treatment (`prefers-reduced-motion` bypass) — the same one `TaskList` uses.
+
 "use client";
 
 import { daysFromRecurRule } from "../../lib/rrule.ts";
@@ -10,6 +9,7 @@ import type { Offtime } from "../../lib/api-offtimes.ts";
 
 export interface OfTimeListProps {
   offtimes: Offtime[];
+  onAdd: () => void;
   onEdit: (offtime: Offtime) => void;
   onRemove: (offtime: Offtime) => void;
 }
@@ -80,42 +80,93 @@ export function animateRemoveFrame(offtimeId: string, done: () => void): void {
 
 export default function OfTimeList({
   offtimes,
+  onAdd,
   onEdit,
   onRemove,
 }: OfTimeListProps): React.ReactElement {
   if (offtimes.length === 0) {
-    return <p className="note">No time frames yet. Add the first one below.</p>;
+    return (
+      <div className="commit-empty">
+        <span className="commit-empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3.5 2.5M9 2.5h6" />
+          </svg>
+        </span>
+        <h3>Nothing fixed yet</h3>
+        <p>
+          Add the times that repeat every week — a class, a shift, dinner — and
+          the routine will keep them clear.
+        </p>
+        <button className="btn" type="button" onClick={onAdd}>
+          Add the first commitment
+        </button>
+      </div>
+    );
   }
+
   return (
-    <>
-      {offtimes.map((offtime) => (
-        <div className="frame" key={offtime.id} data-offtime-id={offtime.id}>
-          <div className="meta">
-            <b>{offtime.title}</b>
-            <span>
-              {offtime.startTime}-{endTime(offtime.startTime, offtime.durationMinutes)}
-            </span>
-          </div>
-          <span className="days">{daySummary(offtime.recurRule)}</span>
-          <div className="acts">
-            <button
-              className="btn ghost small"
-              type="button"
-              onClick={() => onEdit(offtime)}
-            >
-              Edit
-            </button>
-            <button
-              className="btn ghost small"
-              type="button"
-              style={{ color: "var(--destructive)" }}
-              onClick={() => onRemove(offtime)}
-            >
-              Remove
-            </button>
-          </div>
-        </div>
-      ))}
-    </>
+    <div className="commit-list">
+      {offtimes.map((offtime) => {
+        const days = daysFromRecurRule(offtime.recurRule);
+        const summary = daySummary(offtime.recurRule);
+        const buffers: string[] = [];
+        if (offtime.bufferBeforeMinutes > 0) {
+          buffers.push(`+${offtime.bufferBeforeMinutes} before`);
+        }
+        if (offtime.bufferAfterMinutes > 0) {
+          buffers.push(`+${offtime.bufferAfterMinutes} after`);
+        }
+        return (
+          <article
+            className="commit-row"
+            key={offtime.id}
+            data-offtime-id={offtime.id}
+          >
+            <div className="commit-clock">
+              <b>{offtime.startTime}</b>
+              <span>{endTime(offtime.startTime, offtime.durationMinutes)}</span>
+            </div>
+            <div className="commit-info">
+              <b title={offtime.title}>{offtime.title}</b>
+              <div className="commit-days" title={summary}>
+                {days.length === 7 ? (
+                  <span className="commit-day all">Every day</span>
+                ) : (
+                  days.map((day) => (
+                    <span className="commit-day" key={day}>
+                      {SHORT_DAY_LABELS[day]}
+                    </span>
+                  ))
+                )}
+              </div>
+              {buffers.length > 0 ? (
+                <span className="commit-buffers">
+                  Buffer {buffers.join(" · ")}
+                </span>
+              ) : null}
+            </div>
+            <div className="commit-acts">
+              <button
+                className="btn"
+                type="button"
+                aria-label={`Edit ${offtime.title}`}
+                onClick={() => onEdit(offtime)}
+              >
+                Edit
+              </button>
+              <button
+                className="btn remove"
+                type="button"
+                aria-label={`Remove ${offtime.title}`}
+                onClick={() => onRemove(offtime)}
+              >
+                Remove
+              </button>
+            </div>
+          </article>
+        );
+      })}
+    </div>
   );
 }

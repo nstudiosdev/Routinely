@@ -951,7 +951,7 @@ describe("POST /api/chat", () => {
     expect(chat.status).toBe(200);
     const system = messagesOf(0).find((message) => message.role === "system")!;
     // The update-vs-create rule (the model must not stack a second frame).
-    expect(system.content).toContain("Off-times in the context carry `id` values");
+    expect(system.content).toContain("Commitments in the context carry `id` values");
     expect(system.content).toContain(
       "never create a second frame for the same commitment",
     );
@@ -1245,7 +1245,7 @@ describe("POST /api/chat", () => {
     const firstNote = messagesOf(1).at(-1)!;
     expect(firstNote.content).toContain("<tool_result>");
     expect(firstNote.content).toContain(
-      "error: clear_everything requires confirm: true — this deletes ALL tasks, off-times, routines, milestones and settings",
+      "error: clear_everything requires confirm: true — this deletes ALL tasks, commitments, routines, milestones and settings",
     );
     expect(firstNote.content).toContain("</tool_result>");
     const secondNote = messagesOf(2).at(-1)!;

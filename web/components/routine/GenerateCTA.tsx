@@ -12,9 +12,11 @@
 import { useState } from "react";
 import {
   generateRoutine,
+  seedWeek,
   type GenerateRoutineResult,
   type LatestRoutine,
 } from "../../lib/api-routine.ts";
+import { startOfWeekISO, todayISO } from "../../lib/completion.ts";
 
 export interface GenerationHandlers {
   /** Grid hook: WeekGrid passes `controller.reportGeneration`. */
@@ -59,6 +61,17 @@ export default function GenerateCTA({
     setError(null);
     try {
       const result = await generateRoutine();
+      // The generator writes the routine template; the board shows a private
+      // week copy. Seed TODAY's week so the new draft is immediately visible
+      // (new/future weeks start empty by design).
+      if (result.status === "draft" && result.routineId !== null) {
+        try {
+          await seedWeek(result.routineId, startOfWeekISO(todayISO()), "template");
+        } catch {
+          // The current week auto-fills on its next load; the empty board also
+          // offers "Use routine" as the fallback.
+        }
+      }
       routeGenerationResult(result, { onGenerated, onChanged, onQuestions });
     } catch (unknown) {
       setError(unknown instanceof Error ? unknown.message : "Generate failed.");
@@ -71,7 +84,7 @@ export default function GenerateCTA({
     <div className="panel" style={{ textAlign: "center", padding: "28px 20px" }}>
       <h3>No routine yet</h3>
       <p className="note" style={{ margin: "6px 0 14px" }}>
-        Generate your first week from your tasks and off-timings.
+        Generate your first week from your tasks and commitments.
       </p>
       {error ? (
         <p role="alert" className="add-err">

@@ -1,9 +1,8 @@
-// Off-timings screen: recurring commitments the routine must never schedule
-// over (mockup `#view-off`: page-head note, "Your time frames" panel of
-// `.frame` rows, "Add time frame" via the dialog). Server-derived list via
-// explicit refresh (plan convention); create/edit ride `OfTimeDialog`, remove
-// confirms inline then calls `deleteOfftime` with the mockup's animated
-// removal.
+// Commitments screen: recurring commitments the routine must never schedule
+// over. Fixed blocks are listed chronologically by start time, with the weekly
+// load they claim. Create/edit ride `OfTimeDialog`, remove confirms inline then
+// calls `deleteOfftime` with the animated removal.
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -12,6 +11,7 @@ import {
   listOfftimes,
   type Offtime,
 } from "../../lib/api-offtimes.ts";
+import { daysFromRecurRule } from "../../lib/rrule.ts";
 import OfTimeList, {
   animateRemoveFrame,
 } from "../../components/offtimes/OfTimeList.tsx";
@@ -19,6 +19,30 @@ import OfTimeDialog, {
   type OfftimeDialogMode,
 } from "../../components/offtimes/OfTimeDialog.tsx";
 import { useRoutineRefresh } from "../../components/routine/RefreshProvider.tsx";
+
+/** Weekly minutes the list claims, buffers included. */
+export function weeklyMinutes(offtimes: Offtime[]): number {
+  return offtimes.reduce((total, offtime) => {
+    const days = daysFromRecurRule(offtime.recurRule).length;
+    const perDay =
+      offtime.durationMinutes +
+      offtime.bufferBeforeMinutes +
+      offtime.bufferAfterMinutes;
+    return total + perDay * days;
+  }, 0);
+}
+
+export function formatMinutes(minutes: number): string {
+  if (minutes <= 0) return "0 min";
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (hours === 0) return `${rest} min`;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+function byStartTime(a: Offtime, b: Offtime): number {
+  return a.startTime.localeCompare(b.startTime);
+}
 
 export default function OffTimesPage(): React.ReactElement {
   const { refresh } = useRoutineRefresh();
@@ -40,7 +64,7 @@ export default function OffTimesPage(): React.ReactElement {
       } catch (unknown) {
         if (!active) return;
         setError(
-          unknown instanceof Error ? unknown.message : "Could not load off-timings.",
+          unknown instanceof Error ? unknown.message : "Could not load commitments.",
         );
       } finally {
         if (active) setLoading(false);
@@ -71,7 +95,7 @@ export default function OffTimesPage(): React.ReactElement {
       await deleteOfftime(offtime.id);
     } catch (unknown) {
       setError(
-        unknown instanceof Error ? unknown.message : "Could not remove the frame.",
+        unknown instanceof Error ? unknown.message : "Could not remove the commitment.",
       );
       return;
     }
@@ -83,37 +107,82 @@ export default function OffTimesPage(): React.ReactElement {
     refresh();
   }
 
+  const ordered = [...offtimes].sort(byStartTime);
+  const minutesPerWeek = weeklyMinutes(ordered);
+  const countLabel =
+    ordered.length === 1 ? "1 commitment" : `${ordered.length} commitments`;
+
   return (
-    <div className="view">
-      <div className="page-head">
-        <span style={{ fontSize: "13.5px", color: "var(--muted-fg)" }}>
-          Recurring commitments the routine must never schedule over — add as
-          many time frames as you need.
-        </span>
-      </div>
-      {loading ? <p className="note">Loading off-timings…</p> : null}
-      {error ? <div className="add-err">{error}</div> : null}
-      {!loading ? (
-        <div className="panel">
-          <h3>Your time frames</h3>
-          <div className="sub">
-            Every frame below renders as an immovable band in the week grid.
+    <div className="view commit-view">
+      <header className="commit-head">
+        <div className="commit-intro">
+          <p className="commit-lead">
+            Classes, shifts, commutes, dinner — the blocks the routine plans
+            around.
+          </p>
+          <p className="commit-meta">
+            {loading ? (
+              "Loading commitments…"
+            ) : error !== null && ordered.length === 0 ? (
+              "Couldn't load the list."
+            ) : ordered.length === 0 ? (
+              "No commitments yet — the routine treats every hour as free."
+            ) : (
+              <>
+                <b>{countLabel}</b> · <b>{formatMinutes(minutesPerWeek)}</b> a week
+              </>
+            )}
+          </p>
+        </div>
+        <button
+          className="btn primary commit-add"
+          type="button"
+          onClick={() => setDialog({ kind: "create" })}
+        >
+          Add commitment
+        </button>
+      </header>
+
+      {error !== null ? (
+        <div role="alert" className="commit-alert">
+          {error}
+        </div>
+      ) : null}
+
+      <section className="commit-panel" aria-labelledby="commit-list-title">
+        <div className="commit-panel-head">
+          <h2 id="commit-list-title">Weekly commitments</h2>
+          <span>Fixed bands on the board</span>
+        </div>
+        {loading ? (
+          <div className="commit-loading" aria-busy="true">
+            <div className="daily-skel" aria-hidden="true">
+              <span style={{ width: "52%" }}></span>
+              <span style={{ width: "38%" }}></span>
+              <span style={{ width: "46%" }}></span>
+            </div>
           </div>
+        ) : error !== null && ordered.length === 0 ? (
+          <div className="commit-empty commit-empty-error">
+            <span className="commit-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7.5v5.5M12 16.5h.01" />
+              </svg>
+            </span>
+            <h3>Couldn’t load commitments</h3>
+            <p>{error}</p>
+          </div>
+        ) : (
           <OfTimeList
-            offtimes={offtimes}
+            offtimes={ordered}
+            onAdd={() => setDialog({ kind: "create" })}
             onEdit={(offtime) => setDialog({ kind: "edit", offtime })}
             onRemove={(offtime) => setConfirmTarget(offtime)}
           />
-          <button
-            className="btn primary"
-            type="button"
-            style={{ minWidth: "140px", marginTop: "12px" }}
-            onClick={() => setDialog({ kind: "create" })}
-          >
-            Add time frame
-          </button>
-        </div>
-      ) : null}
+        )}
+      </section>
+
       {dialog ? (
         <OfTimeDialog
           key={dialog.kind === "edit" ? dialog.offtime.id : "create"}
@@ -122,6 +191,7 @@ export default function OffTimesPage(): React.ReactElement {
           onSaved={onSaved}
         />
       ) : null}
+
       {confirmTarget ? (
         <div className="modal">
           <div className="scrim" onClick={() => setConfirmTarget(null)}></div>
@@ -129,10 +199,10 @@ export default function OffTimesPage(): React.ReactElement {
             className="dialog"
             role="alertdialog"
             aria-modal="true"
-            aria-label="Remove time frame"
+            aria-label="Remove commitment"
           >
             <div className="dialog-head">
-              <h3>Remove time frame?</h3>
+              <h3>Remove commitment?</h3>
             </div>
             <p className="note" style={{ marginTop: 0 }}>
               “{confirmTarget.title}” leaves the list and the routine may

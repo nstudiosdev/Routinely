@@ -23,6 +23,7 @@ import {
   type UpdateOfftimePatch,
 } from "../../lib/api-offtimes.ts";
 import { buildRecurRule, daysFromRecurRule } from "../../lib/rrule.ts";
+import { COMMITMENT_TITLE_MAX, HHMM_MAX } from "../../lib/limits.ts";
 import DayChips from "./DayChips.tsx";
 
 export interface OfftimeDialogFields {
@@ -43,9 +44,12 @@ export const OFFTIME_DAYS_REQUIRED_ERROR = "Pick at least one day.";
 export const OFFTIME_STARTTIME_ERROR =
   'Start time must be "HH:MM" (e.g. "09:00").';
 export const OFFTIME_DURATION_ERROR = "Duration must be at least 1 minute.";
+export const OFFTIME_DURATION_MAX_ERROR = "Duration must be 1440 minutes or less.";
 export const OFFTIME_BUFFER_ERROR = "Buffers must be 0 minutes or more.";
+export const OFFTIME_BUFFER_MAX_ERROR = "Buffers must be 1440 minutes or less.";
 
 const HHMM_PATTERN = /^\d{2}:\d{2}$/;
+const MAX_MINUTES = 1440;
 
 export function isStrictHHMM(value: string): boolean {
   if (!HHMM_PATTERN.test(value)) return false;
@@ -64,9 +68,12 @@ export function validateOfftimeFields(fields: OfftimeDialogFields): string | nul
   if (!isStrictHHMM(fields.startTime.trim())) return OFFTIME_STARTTIME_ERROR;
   const duration = parseNonNegativeInt(fields.durationMinutes);
   if (duration === null || duration < 1) return OFFTIME_DURATION_ERROR;
+  if (duration > MAX_MINUTES) return OFFTIME_DURATION_MAX_ERROR;
   for (const raw of [fields.bufferBeforeMinutes, fields.bufferAfterMinutes]) {
     if (raw.trim() === "") continue;
-    if (parseNonNegativeInt(raw) === null) return OFFTIME_BUFFER_ERROR;
+    const buffer = parseNonNegativeInt(raw);
+    if (buffer === null) return OFFTIME_BUFFER_ERROR;
+    if (buffer > MAX_MINUTES) return OFFTIME_BUFFER_MAX_ERROR;
   }
   if (buildRecurRule(fields.days) === null) return OFFTIME_DAYS_REQUIRED_ERROR;
   return null;
@@ -196,7 +203,7 @@ export default function OfTimeDialog({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const editingTitle = mode.kind === "edit" ? "Edit time frame" : "Add time frame";
+  const editingTitle = mode.kind === "edit" ? "Edit commitment" : "Add commitment";
 
   function toggleDay(day: number): void {
     setFields((previous) => ({
@@ -230,7 +237,7 @@ export default function OfTimeDialog({
     <div className="modal">
       <div className="scrim" onClick={onClose}></div>
       <div
-        className="dialog"
+        className="dialog commit-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={editingTitle}
@@ -238,94 +245,119 @@ export default function OfTimeDialog({
         <div className="dialog-head">
           <h3>{editingTitle}</h3>
         </div>
-        <div className="fields">
+        <div className="fields commit-form">
           <div className="field">
             <label htmlFor="oTitle">Label</label>
             <input
               id="oTitle"
               type="text"
               placeholder="e.g. Choir practice"
+              maxLength={COMMITMENT_TITLE_MAX}
               value={fields.title}
               onChange={(event) =>
                 setFields((previous) => ({ ...previous, title: event.target.value }))
               }
             />
           </div>
-          <div className="field">
-            <label htmlFor="oStart">Starts (HH:MM)</label>
-            <input
-              id="oStart"
-              type="text"
-              inputMode="numeric"
-              placeholder="17:00"
-              value={fields.startTime}
-              onChange={(event) =>
-                setFields((previous) => ({
-                  ...previous,
-                  startTime: event.target.value,
-                }))
-              }
-            />
+          <div className="field-pair">
+            <div className="field">
+              <label htmlFor="oStart">Starts</label>
+              <input
+                id="oStart"
+                type="text"
+                inputMode="numeric"
+                placeholder="17:00"
+                maxLength={HHMM_MAX}
+                aria-describedby="oStartHint"
+                value={fields.startTime}
+                onChange={(event) =>
+                  setFields((previous) => ({
+                    ...previous,
+                    startTime: event.target.value,
+                  }))
+                }
+              />
+              <span className="field-hint" id="oStartHint">
+                24-hour time, e.g. 17:00.
+              </span>
+            </div>
+            <div className="field">
+              <label htmlFor="oDuration">Duration</label>
+              <div className="input-unit">
+                <input
+                  id="oDuration"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  step={1}
+                  aria-describedby="oDurationHint"
+                  value={fields.durationMinutes}
+                  onChange={(event) =>
+                    setFields((previous) => ({
+                      ...previous,
+                      durationMinutes: event.target.value,
+                    }))
+                  }
+                />
+                <span aria-hidden="true">min</span>
+              </div>
+              <span className="field-hint" id="oDurationHint">
+                How long the block lasts.
+              </span>
+            </div>
           </div>
-          <div className="field">
-            <label htmlFor="oDuration">Duration (minutes)</label>
-            <input
-              id="oDuration"
-              type="number"
-              min={1}
-              step={1}
-              value={fields.durationMinutes}
-              onChange={(event) =>
-                setFields((previous) => ({
-                  ...previous,
-                  durationMinutes: event.target.value,
-                }))
-              }
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="oBefore">Buffer before (minutes, optional)</label>
-            <input
-              id="oBefore"
-              type="number"
-              min={0}
-              step={1}
-              placeholder="0"
-              value={fields.bufferBeforeMinutes}
-              onChange={(event) =>
-                setFields((previous) => ({
-                  ...previous,
-                  bufferBeforeMinutes: event.target.value,
-                }))
-              }
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="oAfter">Buffer after (minutes, optional)</label>
-            <input
-              id="oAfter"
-              type="number"
-              min={0}
-              step={1}
-              placeholder="0"
-              value={fields.bufferAfterMinutes}
-              onChange={(event) =>
-                setFields((previous) => ({
-                  ...previous,
-                  bufferAfterMinutes: event.target.value,
-                }))
-              }
-            />
+          <div className="field-pair">
+            <div className="field">
+              <label htmlFor="oBefore">Buffer before</label>
+              <div className="input-unit">
+                <input
+                  id="oBefore"
+                  type="number"
+                  min={0}
+                  max={1440}
+                  step={1}
+                  placeholder="0"
+                  value={fields.bufferBeforeMinutes}
+                  onChange={(event) =>
+                    setFields((previous) => ({
+                      ...previous,
+                      bufferBeforeMinutes: event.target.value,
+                    }))
+                  }
+                />
+                <span aria-hidden="true">min</span>
+              </div>
+              <span className="field-hint">Optional breathing room.</span>
+            </div>
+            <div className="field">
+              <label htmlFor="oAfter">Buffer after</label>
+              <div className="input-unit">
+                <input
+                  id="oAfter"
+                  type="number"
+                  min={0}
+                  max={1440}
+                  step={1}
+                  placeholder="0"
+                  value={fields.bufferAfterMinutes}
+                  onChange={(event) =>
+                    setFields((previous) => ({
+                      ...previous,
+                      bufferAfterMinutes: event.target.value,
+                    }))
+                  }
+                />
+                <span aria-hidden="true">min</span>
+              </div>
+              <span className="field-hint">Optional breathing room.</span>
+            </div>
           </div>
           <div className="field">
             <label>Repeat on</label>
             <DayChips selected={fields.days} onToggle={toggleDay} />
-          </div>
-          <div className="field">
-            <label>Repeats</label>
-            <select disabled aria-label="Repeats">
-              <option>Every week</option>
-            </select>
+            <span className="field-hint">
+              Repeats every week on the days you pick.
+            </span>
           </div>
           {error ? <div className="add-err">{error}</div> : null}
         </div>

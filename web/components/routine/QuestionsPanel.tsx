@@ -9,7 +9,9 @@
 "use client";
 
 import { useState } from "react";
-import { generateRoutine } from "../../lib/api-routine.ts";
+import { generateRoutine, seedWeek } from "../../lib/api-routine.ts";
+import { startOfWeekISO, todayISO } from "../../lib/completion.ts";
+import { ANSWER_MAX } from "../../lib/limits.ts";
 import {
   routeGenerationResult,
   type GenerationHandlers,
@@ -38,6 +40,14 @@ export default function QuestionsPanel({
     setError(null);
     try {
       const result = await generateRoutine({ answers });
+      if (result.status === "draft" && result.routineId !== null) {
+        try {
+          await seedWeek(result.routineId, startOfWeekISO(todayISO()), "template");
+        } catch {
+          // The current week auto-fills on its next load; the empty board also
+          // offers "Use routine" as the fallback.
+        }
+      }
       routeGenerationResult(result, { onGenerated, onChanged, onQuestions });
     } catch (unknown) {
       setError(unknown instanceof Error ? unknown.message : "Generate failed.");
@@ -58,6 +68,7 @@ export default function QuestionsPanel({
           <input
             id={`routine-q-${index}`}
             type="text"
+            maxLength={ANSWER_MAX}
             value={answers[index] ?? ""}
             onChange={(event) => setAnswer(index, event.target.value)}
           />

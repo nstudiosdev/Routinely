@@ -14,6 +14,7 @@ import {
   type CreateBlockInput,
 } from "../../lib/api-routine.ts";
 import { addDaysISO, todayISO, weekdayOf } from "../../lib/completion.ts";
+import { TASK_TITLE_MAX } from "../../lib/limits.ts";
 
 export const QUICK_ADD_ERROR = "Enter a task title.";
 
@@ -21,6 +22,8 @@ export interface QuickAddProps {
   onAdded: (task: Task) => void;
   create?: (input: { title: string }) => Promise<{ task: Task }>;
   schedule?: (input: CreateBlockInput) => Promise<unknown>;
+  /** Board week the Tasks popup was opened from; new blocks join that week. */
+  weekStart?: string;
 }
 
 async function quickCreate(
@@ -44,15 +47,25 @@ export default function QuickAdd({
   onAdded,
   create,
   schedule,
+  weekStart,
 }: QuickAddProps): React.ReactElement {
+  const today = todayISO();
+  const weekEnd = weekStart === undefined ? addDaysISO(today, 6) : addDaysISO(weekStart, 6);
+  const dateMin =
+    weekStart === undefined ? today : weekStart < today ? today : weekStart;
+  const dateMax = weekEnd;
+  const defaultDate =
+    weekStart !== undefined && today >= weekStart && today <= weekEnd
+      ? today
+      : dateMin;
+
   const [title, setTitle] = useState("");
-  const [date, setDate] = useState(todayISO());
+  const [date, setDate] = useState(defaultDate);
   const [start, setStart] = useState("");
   const [duration, setDuration] = useState("60");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const today = todayISO();
 
   async function submit(): Promise<void> {
     const trimmed = title.trim();
@@ -75,13 +88,21 @@ export default function QuickAdd({
         setError("Duration must be at least 15 minutes.");
         return;
       }
+      if (durationMinutes > 480) {
+        setError("Duration must be 8 hours (480 minutes) or less.");
+        return;
+      }
       const endMinutes = startMinutes + durationMinutes;
       if (endMinutes > 24 * 60) {
         setError("That block would run past midnight.");
         return;
       }
-      if (date < today || date > addDaysISO(today, 6)) {
-        setError("Pick a date in the next 7 days.");
+      if (date < dateMin || date > dateMax) {
+        setError(
+          weekStart === undefined
+            ? "Pick a date in the next 7 days."
+            : "Pick a date in the week you're viewing.",
+        );
         return;
       }
       if (date === today) {
@@ -95,10 +116,12 @@ export default function QuickAdd({
         day: weekdayOf(date),
         startMinutes,
         endMinutes,
+        ...(weekStart === undefined ? {} : { weekStart }),
       };
     }
 
     setError(null);
+    setNotice(null);
     setBusy(true);
     try {
       const { task } = await quickCreate(trimmed, create);
@@ -120,6 +143,10 @@ export default function QuickAdd({
       onAdded(task);
       if (scheduleError !== null) {
         setError(`Task added, but the block was not: ${scheduleError}`);
+      } else if (blockInput === null) {
+        setNotice("Task added. No block was placed because Start is empty.");
+      } else {
+        setNotice("Task and block added.");
       }
     } catch {
       setError("Could not add the task.");
@@ -135,10 +162,12 @@ export default function QuickAdd({
           className={error ? "err" : ""}
           placeholder="Add a task…"
           aria-label="Add a task"
+          maxLength={TASK_TITLE_MAX}
           value={title}
           disabled={busy}
           onChange={(event) => {
             setTitle(event.target.value);
+            setNotice(null);
             if (event.target.value.trim()) setError(null);
           }}
           onKeyDown={(event) => {
@@ -150,17 +179,23 @@ export default function QuickAdd({
         </button>
       </div>
 
+      {error ? <div className="add-err">{error}</div> : null}
+      {notice ? <p className="note" role="status">{notice}</p> : null}
+
       <div className="quick-schedule">
         <div className="field">
           <label htmlFor="quick-date">Date</label>
           <input
             id="quick-date"
             type="date"
-            min={today}
-            max={addDaysISO(today, 6)}
+            min={dateMin}
+            max={dateMax}
             value={date}
             disabled={busy}
-            onChange={(event) => setDate(event.target.value)}
+            onChange={(event) => {
+              setDate(event.target.value);
+              setNotice(null);
+            }}
           />
         </div>
         <div className="field">
@@ -171,7 +206,10 @@ export default function QuickAdd({
             step={60}
             value={start}
             disabled={busy}
-            onChange={(event) => setStart(event.target.value)}
+            onChange={(event) => {
+              setStart(event.target.value);
+              setNotice(null);
+            }}
           />
         </div>
         <div className="field">
@@ -185,15 +223,17 @@ export default function QuickAdd({
             inputMode="numeric"
             value={duration}
             disabled={busy}
-            onChange={(event) => setDuration(event.target.value)}
+            onChange={(event) => {
+              setDuration(event.target.value);
+              setNotice(null);
+            }}
           />
         </div>
       </div>
       <p className="note">
-        Leave Start empty to add a task without a block.
+        Set a Start time to place a block on the board; leave it empty to add
+        an unscheduled task.
       </p>
-
-      {error ? <div className="add-err">{error}</div> : null}
     </>
   );
 }

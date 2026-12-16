@@ -65,39 +65,39 @@ export default function LoginPage(): React.ReactElement {
   }
 
   return (
-    <div className="view" style={{ display: "grid", placeItems: "center", minHeight: "60vh" }}>
-      <div
-        style={{
-          background: "var(--card)",
-          border: "1px solid var(--border)",
-          borderRadius: "var(--radius)",
-          padding: "32px",
-          maxWidth: 360,
-          width: "100%",
-          textAlign: "center",
-        }}
-      >
-        <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>Routine Creator</h2>
-        <p className="note" style={{ marginBottom: 20 }}>
-          Sign in with Google to manage your weekly routine.
-        </p>
-        {clientId ? <div ref={buttonHost} style={{ display: "flex", justifyContent: "center" }} /> : null}
+    <div className="login">
+      <div className="login-card">
+        <div className="login-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <rect x="3" y="4" width="18" height="18" rx="3" />
+            <path d="M8 2v4M16 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01" />
+          </svg>
+        </div>
+        <h2 className="login-title">
+          Routine<em>ly</em>
+        </h2>
+        <p className="login-sub">Sign in with Google to shape and keep your weekly routine.</p>
+        {clientId ? (
+          <div
+            ref={buttonHost}
+            style={{ display: "flex", justifyContent: "center", marginBottom: 12 }}
+          />
+        ) : null}
         <button
           type="button"
           className="btn primary"
           onClick={() => void handleContinue()}
           disabled={busy}
-          style={{ marginTop: clientId ? 12 : 0, width: "100%" }}
         >
           {busy ? "Signing in…" : "Continue with Google"}
         </button>
         {error ? (
-          <p className="note" role="alert" style={{ color: "var(--danger, #e5484d)", marginTop: 12 }}>
+          <p className="login-error" role="alert">
             {error}
           </p>
         ) : null}
         {!clientId ? (
-          <p className="note" style={{ marginTop: 12 }}>
+          <p className="login-note">
             Google sign-in is not configured (missing NEXT_PUBLIC_GOOGLE_CLIENT_ID).
           </p>
         ) : null}

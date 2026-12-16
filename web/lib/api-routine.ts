@@ -53,6 +53,8 @@ export interface CreateBlockInput {
   day: number;
   startMinutes: number;
   endMinutes: number;
+  /** Board week this block belongs to; omitted = routine template. */
+  weekStart?: string;
 }
 
 export async function createBlock(
@@ -119,8 +121,30 @@ export interface ApplyWindowResult {
   unplaced: number;
 }
 
-export async function getLatestRoutine(): Promise<LatestRoutine> {
-  return apiRequest<LatestRoutine>("GET", "/routines/latest");
+export async function getLatestRoutine(
+  weekStart?: string,
+  seedCurrent = false,
+): Promise<LatestRoutine> {
+  const params = new URLSearchParams();
+  if (weekStart !== undefined) params.set("week_start", weekStart);
+  if (seedCurrent) params.set("seed", "template");
+  const query = params.size === 0 ? "" : `?${params.toString()}`;
+  return apiRequest<LatestRoutine>("GET", `/routines/latest${query}`);
+}
+
+export type WeekSeedSource = "template" | "previous";
+
+/** Explicitly fills an empty board week from the routine or the prior week. */
+export async function seedWeek(
+  routineId: string,
+  weekStart: string,
+  source: WeekSeedSource,
+): Promise<{ blocks: RoutineBlock[] }> {
+  return apiRequest<{ blocks: RoutineBlock[] }>(
+    "POST",
+    `/routines/${routineId}/weeks/${weekStart}/seed`,
+    { source },
+  );
 }
 
 /**

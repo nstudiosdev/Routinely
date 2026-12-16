@@ -34,7 +34,7 @@ const ITEMS = [
   },
   {
     href: "/offtimes",
-    label: "Off-timings",
+    label: "Commitments",
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
         <circle cx="12" cy="12" r="9" />
@@ -64,31 +64,31 @@ export default function Sidebar({
       <div className="side-inner">
         <div className="brand">
           <div className="brand-top">
-            <span className="logo">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <rect x="3" y="4" width="18" height="18" rx="3" />
-                <path d="M8 2v4M16 2v4M3 10h18" />
-              </svg>
-            </span>
             <button className="side-close" aria-label="Retract the menu" onClick={onRetract}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="m15 18-6-6 6-6" />
               </svg>
             </button>
           </div>
-          <span className="brand-name">Routine Creator</span>
+          <span className="brand-name">
+            <b>Routine</b>ly
+          </span>
         </div>
         <nav className="nav">
-          {ITEMS.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={pathname.startsWith(item.href) ? "active" : ""}
-            >
-              {item.icon}
-              {item.label}
-            </Link>
-          ))}
+          {ITEMS.map((item) => {
+            const active = pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={active ? "active" : ""}
+                aria-current={active ? "page" : undefined}
+              >
+                {item.icon}
+                <span className="nav-label">{item.label}</span>
+              </Link>
+            );
+          })}
         </nav>
         <div className="spacer"></div>
         {/* Identity slot: neutral placeholder when signed out, live profile when signed in. */}
@@ -101,7 +101,7 @@ export default function Sidebar({
           <div className="avatar">{signedIn ? initialsFor(profile) : "?"}</div>
           <div className="who">
             {signedIn ? (profile?.name ?? profile?.email ?? "Account") : "Sign in"}
-            <span>{signedIn ? (profile?.email ?? "") : "Continue with Google"}</span>
+            <span>{signedIn ? (profile?.email ?? "") : "Google sign-in"}</span>
           </div>
           <svg className="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="m9 6 6 6-6 6" />

@@ -26,14 +26,14 @@ const taskSourceSchema = z.enum(["manual", "education", "work"]);
  * verification mode from `type`.
  */
 const createBodySchema = z.object({
-  title: z.string().min(1, "title must not be empty"),
-  description: z.string().optional(),
+  title: z.string().min(1, "title must not be empty").max(120),
+  description: z.string().max(2_000).optional(),
   type: taskTypeSchema,
   source: taskSourceSchema.optional(),
   estHoursPerWeek: z.number().min(0).optional(),
   estMinutesPerDay: z.number().min(0).optional(),
   deadline: z.string().nullable().optional(),
-  acceptanceCriteria: z.string().nullable().optional(),
+  acceptanceCriteria: z.string().max(200).nullable().optional(),
   proofType: z.string().nullable().optional(),
 });
 

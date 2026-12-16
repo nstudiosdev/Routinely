@@ -57,6 +57,7 @@ interface BlockRow {
   day_of_week: number;
   start_time: string;
   end_time: string;
+  week_start: string | null;
 }
 
 interface SiblingRow {
@@ -137,7 +138,7 @@ interface LoadResult {
  */
 async function loadContext(env: Env, blockId: string): Promise<LoadResult> {
   const block = await env.DB.prepare(
-    "SELECT routine_id, day_of_week, start_time, end_time FROM schedule_blocks WHERE id = ?",
+    "SELECT routine_id, day_of_week, start_time, end_time, week_start FROM schedule_blocks WHERE id = ?",
   )
     .bind(blockId)
     .first<BlockRow>();
@@ -145,9 +146,9 @@ async function loadContext(env: Env, blockId: string): Promise<LoadResult> {
 
   const siblings = await env.DB.prepare(
     `SELECT day_of_week, start_time, end_time FROM schedule_blocks
-     WHERE routine_id = ? AND id <> ?`,
+     WHERE routine_id = ? AND id <> ? AND week_start IS ?`,
   )
-    .bind(block.routine_id, blockId)
+    .bind(block.routine_id, blockId, block.week_start)
     .all<SiblingRow>();
 
   const events = await listFixedEvents(env);
@@ -292,6 +293,7 @@ export async function createBlock(
   startMinutes: number,
   endMinutes: number,
   window: DayWindow,
+  weekStart: string | null = null,
 ): Promise<ScheduleBlockRecord> {
   if (!Number.isInteger(day) || day < 0 || day > MAX_DAY) {
     throw new HttpError(422, "day must be between 0 and 6");
@@ -323,7 +325,7 @@ export async function createBlock(
     }
   }
 
-  for (const sibling of await listScheduleBlocks(env, routineId)) {
+  for (const sibling of await listScheduleBlocks(env, routineId, weekStart)) {
     if (sibling.day !== day) continue;
     if (
       overlaps(span, {
@@ -342,9 +344,10 @@ export async function createBlock(
     start: toHHMM(startMinutes),
     end: toHHMM(endMinutes),
     kind: "flexible",
+    weekStart,
   };
   await insertScheduleBlocks(env, routineId, [block]);
-  const created = (await listScheduleBlocks(env, routineId)).find(
+  const created = (await listScheduleBlocks(env, routineId, weekStart)).find(
     (row) => row.id === block.id,
   );
   if (created === undefined) throw new Error("createBlock: insert failed");

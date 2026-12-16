@@ -14,14 +14,25 @@ import TasksModal from "../../components/tasks/TasksModal.tsx";
 
 export default function RoutinePage(): React.ReactElement {
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [tasksWeekStart, setTasksWeekStart] = useState<string | undefined>(undefined);
 
   // The topbar already names the screen; a second heading would repeat it.
   return (
     <div className="view">
       <ProfileGate>
-        <WeekGrid onOpenTasks={() => setTasksOpen(true)} />
+        <WeekGrid
+          onOpenTasks={(weekStart) => {
+            setTasksWeekStart(weekStart);
+            setTasksOpen(true);
+          }}
+        />
       </ProfileGate>
-      {tasksOpen ? <TasksModal onClose={() => setTasksOpen(false)} /> : null}
+      {tasksOpen ? (
+        <TasksModal
+          weekStart={tasksWeekStart}
+          onClose={() => setTasksOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

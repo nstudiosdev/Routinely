@@ -10,9 +10,11 @@ import TasksPanel from "./TasksPanel.tsx";
 
 export interface TasksModalProps {
   onClose: () => void;
+  /** The board week the modal was opened from (for new scheduled blocks). */
+  weekStart?: string;
 }
 
-export default function TasksModal({ onClose }: TasksModalProps): React.ReactElement {
+export default function TasksModal({ onClose, weekStart }: TasksModalProps): React.ReactElement {
   useEffect(() => {
     function onKey(event: KeyboardEvent): void {
       if (event.key === "Escape") onClose();
@@ -37,7 +39,7 @@ export default function TasksModal({ onClose }: TasksModalProps): React.ReactEle
           </button>
         </div>
         <div className="tasks-modal-body">
-          <TasksPanel />
+          <TasksPanel weekStart={weekStart} />
         </div>
       </div>
     </div>

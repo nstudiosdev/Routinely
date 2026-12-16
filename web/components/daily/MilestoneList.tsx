@@ -16,6 +16,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { ApiError } from "../../lib/api.ts";
 import {
   addMilestoneDocument as defaultAddMilestoneDocument,
@@ -282,6 +283,24 @@ export interface MilestoneListProps {
   userId: string;
 }
 
+/**
+ * Worker codes are diagnostics, not copy. Known failure shapes get a sentence
+ * the reader can act on; anything else passes through untouched.
+ */
+export function friendlyDailyError(message: string): string {
+  const raw = message.toLowerCase();
+  if (raw.includes("milestone_generation_failed")) {
+    return "The assistant couldn’t build a list for this day. Your tasks and routine are untouched — try again later, or shape the day yourself.";
+  }
+  if (raw.includes("rate") || raw.includes("limit") || raw.includes("429")) {
+    return "The assistant is busy right now. Give it a minute, then try again.";
+  }
+  if (raw.includes("network") || raw.includes("fetch")) {
+    return "Couldn't reach the server. Check your connection and try again.";
+  }
+  return message;
+}
+
 export default function MilestoneList({
   dayISO,
   userId,
@@ -308,74 +327,140 @@ export default function MilestoneList({
     // remounts (page `key`) pick up a new user, not this effect.
   }, [controller, dayISO]);
 
-  function handleProofAttached(id: string): void {
-    // The row's own ProofAttach already stored the proof; refresh the chips.
-    void defaultListMilestoneDocuments(id).then(
-      ({ documents }) => {
-        setSnapshot((previous) => ({
-          ...previous,
-          milestones: previous.milestones.map((row) =>
-            row.id === id
-              ? {
-                  ...row,
-                  documents: documents.map((document) => ({
-                    id: document.id,
-                    filename: document.filename,
-                  })),
-                }
-              : row,
-          ),
-        }));
-      },
-      () => {},
-    );
-  }
-
   const percent =
     snapshot.totalCount === 0
       ? 0
       : Math.round((snapshot.doneCount / snapshot.totalCount) * 100);
+  const isToday = dayISO === realTodayISO();
+  const loading = snapshot.status === "loading" || snapshot.generating;
 
   return (
-    <div className="day-body">
-      <div className="day-prog">
-        <span>
-          {snapshot.doneCount} of {snapshot.totalCount} milestones
-        </span>
-        <div className="bar">
-          <i style={{ width: `${percent}%` }}></i>
-        </div>
-      </div>
-      {snapshot.banner ? (
-        <div role="alert" className="add-err" style={{ margin: "12px 0" }}>
-          {snapshot.banner}
-        </div>
-      ) : null}
-      {snapshot.status === "loading" || snapshot.generating ? (
-        <p className="note">Loading milestones…</p>
-      ) : null}
-      {snapshot.status === "empty" && !snapshot.generating ? (
-        <p className="note">No milestones</p>
-      ) : null}
-      {snapshot.status === "error" ? (
-        <button
-          className="btn primary"
-          type="button"
-          onClick={() => void controller.load(dayISO)}
-        >
-          Retry
-        </button>
-      ) : null}
-      {snapshot.status === "ready"
-        ? snapshot.milestones.map((milestone) => (
-            <MilestoneRow
-              key={milestone.id}
-              milestone={milestone}
-              onToggle={(id) => void controller.toggleDone(id)}
-              onProofAttached={(id) => handleProofAttached(id)}
-            />
-          ))
-        : null}
+    <div className="daily-body">
+      <section className="daily-panel" aria-labelledby="daily-panel-title">
+        <header className="daily-panel-head">
+          <div>
+            <h3 id="daily-panel-title">Milestones</h3>
+            <p>Built by the assistant from your tasks, documents and routine.</p>
+          </div>
+          {snapshot.status === "ready" && snapshot.totalCount > 0 ? (
+            <span className="daily-panel-count">
+              {snapshot.doneCount}/{snapshot.totalCount}
+            </span>
+          ) : null}
+        </header>
+
+        {snapshot.status === "ready" && snapshot.totalCount > 0 ? (
+          <div
+            className="daily-progress"
+            role="group"
+            aria-label={`${snapshot.doneCount} of ${snapshot.totalCount} milestones done`}
+          >
+            <div className="daily-progress-line">
+              <b>
+                {snapshot.doneCount} of {snapshot.totalCount} done
+              </b>
+              <span>{percent}%</span>
+            </div>
+            <div className="daily-bar">
+              <i style={{ width: `${percent}%` }}></i>
+            </div>
+          </div>
+        ) : null}
+
+        {snapshot.banner !== null && snapshot.status === "ready" ? (
+          <div role="alert" className="daily-alert">
+            <span>{friendlyDailyError(snapshot.banner)}</span>
+          </div>
+        ) : null}
+
+        {loading ? (
+          <div className="daily-loading">
+            <p className="daily-loading-line">
+              {snapshot.generating
+                ? "Building today's milestones…"
+                : "Loading milestones…"}
+            </p>
+            <div className="daily-skel" aria-hidden="true">
+              <span style={{ width: "68%" }}></span>
+              <span style={{ width: "44%" }}></span>
+              <span style={{ width: "58%" }}></span>
+            </div>
+          </div>
+        ) : null}
+
+        {snapshot.status === "empty" && !snapshot.generating ? (
+          snapshot.banner !== null ? (
+            <div className="daily-empty daily-empty-error">
+              <span className="daily-empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7.5v5.5M12 16.5h.01" />
+                </svg>
+              </span>
+              <h3>Couldn’t build today’s list</h3>
+              <p>{friendlyDailyError(snapshot.banner)}</p>
+              <Link className="btn primary" href="/routine">
+                Open the board
+              </Link>
+            </div>
+          ) : (
+            <div className="daily-empty">
+              <span className="daily-empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <rect x="3" y="4.5" width="18" height="16" rx="3" />
+                  <path d="M8 2.5v4M16 2.5v4M3 10h18" />
+                  <path d="m8.5 15 2.5 2.5 4.5-4.5" />
+                </svg>
+              </span>
+              <h3>
+                {isToday ? "Nothing on today’s list yet" : "No milestones for this day"}
+              </h3>
+              <p>
+                {isToday
+                  ? "The assistant builds this list once a day from your tasks, routines and documents. Add what you’re working on and it can plan around it."
+                  : "The assistant only builds a list for today. Pick today to see the plan it made for the day."}
+              </p>
+              {isToday ? (
+                <Link className="btn primary" href="/routine">
+                  Open the board
+                </Link>
+              ) : null}
+            </div>
+          )
+        ) : null}
+
+        {snapshot.status === "error" ? (
+          <div className="daily-empty daily-empty-error">
+            <span className="daily-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7.5v5.5M12 16.5h.01" />
+              </svg>
+            </span>
+            <h3>Couldn’t load milestones</h3>
+            <p>{snapshot.banner !== null ? friendlyDailyError(snapshot.banner) : "The list didn’t arrive. Try again."}</p>
+            <button
+              className="btn primary"
+              type="button"
+              onClick={() => void controller.load(dayISO)}
+            >
+              Try again
+            </button>
+          </div>
+        ) : null}
+
+        {snapshot.status === "ready" && snapshot.totalCount > 0 ? (
+          <div className="daily-rows">
+            {snapshot.milestones.map((milestone) => (
+              <MilestoneRow
+                key={milestone.id}
+                milestone={milestone}
+                onToggle={(id) => void controller.toggleDone(id)}
+              />
+            ))}
+          </div>
+        ) : null}
+      </section>
     </div>
   );
 }

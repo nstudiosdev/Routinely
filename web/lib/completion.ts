@@ -42,6 +42,11 @@ export function weekdayOf(iso: string): number {
   return new Date(`${iso}T00:00:00`).getDay();
 }
 
+/** The Sunday that starts the calendar week containing `iso`. */
+export function startOfWeekISO(iso: string): string {
+  return addDaysISO(iso, -weekdayOf(iso));
+}
+
 /** The weekday of grid column `offset` (0 = first column = today). */
 export function columnWeekday(windowStart: string, offset: number): number {
   return (weekdayOf(windowStart) + offset) % 7;

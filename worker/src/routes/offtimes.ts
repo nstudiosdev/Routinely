@@ -31,7 +31,7 @@ const hhmmSchema = z
  * `bufferBeforeMinutes`/`bufferAfterMinutes` are optional (0 = no buffer).
  */
 const createBodySchema = z.object({
-  title: z.string().min(1, "title must not be empty"),
+  title: z.string().min(1, "title must not be empty").max(80),
   recurRule: z.string().min(1, "recurRule must not be empty"),
   startTime: hhmmSchema,
   durationMinutes: z

@@ -28,11 +28,13 @@ import {
   getLatestRoutine as defaultGetLatest,
   listBlockSubmissions as defaultListSubmissions,
   patchBlock as defaultPatchBlock,
+  seedWeek as defaultSeedWeek,
   setBlock as defaultSetBlock,
   setBlockSubmission as defaultSetSubmission,
   type GenerateRoutineResult,
   type LatestRoutine,
   type PatchBlockBody,
+  type WeekSeedSource,
 } from "../../lib/api-routine.ts";
 import { updateTask as defaultUpdateTask } from "../../lib/api-tasks.ts";
 import { ApiError } from "../../lib/api.ts";
@@ -58,6 +60,7 @@ import {
   blockDate,
   columnWeekday,
   dayOfMonth,
+  startOfWeekISO,
   todayISO,
   weekLabel,
   addDaysISO,
@@ -168,7 +171,10 @@ export interface RoutineGridSnapshot {
 }
 
 export interface RoutineGridDeps {
-  getLatestRoutine: () => Promise<LatestRoutinePayload>;
+  getLatestRoutine: (
+    weekStart?: string,
+    seedCurrent?: boolean,
+  ) => Promise<LatestRoutinePayload>;
   patchBlock: (
     routineId: string,
     blockId: string,
@@ -227,7 +233,7 @@ export const INITIAL_SNAPSHOT: RoutineGridSnapshot = {
   tasks: {},
   bands: {},
   window: { start: DAY_START, end: DAY_END },
-  weekStart: todayISO(),
+  weekStart: startOfWeekISO(todayISO()),
   submissions: [],
 };
 
@@ -378,7 +384,7 @@ export function createRoutineGridController(
     try {
       const [latest, taskPayload, offtimePayload, settingsPayload, submissionPayload] =
         await Promise.all([
-          deps.getLatestRoutine(),
+          deps.getLatestRoutine(anchored, anchored === startOfWeekISO(todayISO())),
           deps.listTasks?.() ?? Promise.resolve({ tasks: [] }),
           deps.listOfftimes?.() ?? Promise.resolve({ fixedEvents: [] }),
           deps.getSettings?.() ?? Promise.resolve(undefined),
@@ -742,8 +748,8 @@ export function useGridMetrics(
 export { applyDrag };
 
 export interface WeekGridProps {
-  /** Opens the Tasks popup from the week bar. */
-  onOpenTasks?: () => void;
+  /** Opens the Tasks popup from the week bar, scoped to the viewed week. */
+  onOpenTasks?: (weekStart: string) => void;
 }
 
 export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.ReactElement {
@@ -754,6 +760,8 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
   const gridRef = useRef<HTMLDivElement | null>(null);
   const metrics = useGridMetrics(gridRef);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [seedBusy, setSeedBusy] = useState(false);
+  const [seedError, setSeedError] = useState<string | null>(null);
   const [following, setFollowing] = useState(true);
   const [, setClock] = useState(0);
   const [rollover, setRollover] = useState<{
@@ -767,6 +775,8 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
   snapshotRef.current = snapshot;
   const followingRef = useRef(following);
   followingRef.current = following;
+  /** Date of the last day-change check, so one prompt per new day. */
+  const lastTodayRef = useRef(todayISO());
   const rolloverRef = useRef(rollover);
   rolloverRef.current = rollover;
   const [controller] = useState<RoutineGridController>(() =>
@@ -794,23 +804,33 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
     if (rolloverRef.current !== null) return;
     const current = snapshotRef.current;
     const today = todayISO();
-    // Only roll forward; a manually pinned window is left alone.
-    if (current.weekStart >= today) return;
-    const from = current.weekStart;
-    const fromWeekday = weekdayOf(from);
+    const currentStart = startOfWeekISO(today);
+    // A new calendar week: move the view to Sunday. The new week is empty (or
+    // auto-fills from the routine template because it is the current week).
+    if (current.weekStart < currentStart) {
+      lastTodayRef.current = today;
+      void controller.setWeek(currentStart);
+      return;
+    }
+    if (current.weekStart !== currentStart) return;
+    // One prompt per new day. Sunday would cross weeks, so it is skipped.
+    if (lastTodayRef.current === today) return;
+    lastTodayRef.current = today;
+    const yesterday = addDaysISO(today, -1);
+    if (yesterday < currentStart) return;
+    const fromWeekday = weekdayOf(yesterday);
     const unfinished = current.blocks
       .filter((block) => block.day === fromWeekday)
       .filter(
         (block) =>
           !current.submissions.some(
             (submission) =>
-              submission.blockId === block.id && submission.day === from,
+              submission.blockId === block.id && submission.day === yesterday,
           ),
       )
       .map((block) => ({ id: block.id, start: block.start }));
-    void controller.setWeek(today);
     if (unfinished.length > 0) {
-      setRollover({ from, to: today, blocks: unfinished });
+      setRollover({ from: yesterday, to: today, blocks: unfinished });
     }
   }
 
@@ -885,12 +905,41 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
 
   function shiftWeek(days: number): void {
     setFollowing(false);
+    setSeedError(null);
     void controller.setWeek(addDaysISO(snapshot.weekStart, days));
   }
 
   function goToday(): void {
     setFollowing(true);
-    void controller.setWeek(todayISO());
+    setSeedError(null);
+    void controller.setWeek(startOfWeekISO(todayISO()));
+  }
+
+  /** Explicitly fill an empty week from the routine or the previous week. */
+  async function seedFrom(source: WeekSeedSource): Promise<void> {
+    if (snapshot.routineId === null || seedBusy) return;
+    setSeedBusy(true);
+    setSeedError(null);
+    try {
+      const { blocks } = await defaultSeedWeek(
+        snapshot.routineId,
+        snapshot.weekStart,
+        source,
+      );
+      if (blocks.length === 0) {
+        setSeedError("There is nothing to copy yet — add a task first.");
+      } else {
+        await controller.load();
+      }
+    } catch (error: unknown) {
+      setSeedError(
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : "Could not fill this week.",
+      );
+    } finally {
+      setSeedBusy(false);
+    }
   }
 
   async function moveRollover(): Promise<void> {
@@ -936,7 +985,11 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
   }
 
   const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
-  const isCurrentWindow = snapshot.weekStart === todayISO();
+  const today = todayISO();
+  const currentWeekStart = startOfWeekISO(today);
+  const todayWeekday = weekdayOf(today);
+  const isCurrentWindow = snapshot.weekStart === currentWeekStart;
+  const isPastWindow = snapshot.weekStart < currentWeekStart;
   const firstWeekday = columnWeekday(snapshot.weekStart, 0);
   const showNow = isCurrentWindow && nowMinutes >= 0 && nowMinutes <= 24 * 60;
   const weekMinutes = snapshot.blocks.reduce((sum, block) => sum + (block.end - block.start), 0);
@@ -952,7 +1005,7 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
         >
           ←
         </button>
-        <b className="mono">{weekLabel(snapshot.weekStart)}</b>
+        <b>{weekLabel(snapshot.weekStart)}</b>
         <button
           className="btn ghost small"
           type="button"
@@ -970,9 +1023,10 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
             Today
           </button>
         )}
+        {isPastWindow ? <span className="past-badge">Read-only</span> : null}
         <span className="weekbar-spacer" />
-        {onOpenTasks ? (
-          <button className="btn small" type="button" onClick={onOpenTasks}>
+        {onOpenTasks && !isPastWindow ? (
+          <button className="btn small" type="button" onClick={() => onOpenTasks(snapshot.weekStart)}>
             Tasks
           </button>
         ) : null}
@@ -993,14 +1047,13 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
         <div
           role="status"
           aria-live="polite"
-          className="add-err"
+          className="add-err warn"
           style={{
-            margin: "0 14px 12px",
+            margin: "0 18px 12px",
             display: "flex",
             alignItems: "baseline",
             gap: 12,
             flexWrap: "wrap",
-            color: "var(--accent)",
           }}
         >
           <span style={{ flex: 1, minWidth: 220 }}>{snapshot.violationBanner}</span>
@@ -1042,7 +1095,58 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
           </button>
         </div>
       ) : null}
-      {snapshot.status === "ready" ? (
+      {snapshot.status === "ready" && snapshot.blocks.length === 0 ? (
+        <div className="empty-week">
+          <span className="empty-week-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <rect x="3" y="4" width="18" height="18" rx="4" />
+              <path d="M8 2v4M16 2v4M3 10h18M12 14v5M9.5 16.5h5" />
+            </svg>
+          </span>
+          <h3>{isPastWindow ? "No routine recorded" : "This week is empty"}</h3>
+          <p className="sub">
+            {isPastWindow
+              ? "Past weeks are view-only. There is no saved routine for this week."
+              : "Start fresh with a task, or copy a schedule into this week. Anything you change here stays in this week."}
+          </p>
+          {!isPastWindow && seedError !== null ? (
+            <div role="alert" className="add-err">
+              {seedError}
+            </div>
+          ) : null}
+          {isPastWindow ? null : (
+            <div className="empty-week-actions">
+              <button
+                className="btn primary"
+                type="button"
+                disabled={seedBusy}
+                onClick={() => void seedFrom("template")}
+              >
+                {seedBusy ? "Copying…" : "Use routine"}
+              </button>
+              <button
+                className="btn"
+                type="button"
+                disabled={seedBusy}
+                onClick={() => void seedFrom("previous")}
+              >
+                Copy previous week
+              </button>
+              {onOpenTasks ? (
+                <button
+                  className="btn ghost"
+                  type="button"
+                  disabled={seedBusy}
+                  onClick={() => onOpenTasks(snapshot.weekStart)}
+                >
+                  Add a task
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
+      ) : null}
+      {snapshot.status === "ready" && snapshot.blocks.length > 0 ? (
         <div className="grid-scroll">
           <div className="grid" ref={gridRef}>
             <div className="corner" />
@@ -1057,7 +1161,7 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
                   freeMinutes={stats.free}
                   busyRatio={stats.ratio}
                   dateNumber={dayOfMonth(snapshot.weekStart, offset)}
-                  isToday={isCurrentWindow && offset === 0}
+                  isToday={isCurrentWindow && weekday === todayWeekday}
                 />
               );
             })}
@@ -1078,6 +1182,7 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
                 bands={snapshot.bands[columnWeekday(snapshot.weekStart, offset)]}
                 windowStart={snapshot.window.start}
                 windowEnd={snapshot.window.end}
+                isToday={isCurrentWindow && columnWeekday(snapshot.weekStart, offset) === todayWeekday}
               />
             ))}
             {snapshot.blocks.map((block) => {
@@ -1098,6 +1203,7 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
                   status={blockCompletion(block, snapshot.submissions, snapshot.weekStart)}
                   metrics={metrics}
                   columnDay={columnDay}
+                  readOnly={isPastWindow}
                   onMove={handleMove}
                   onResize={handleResize}
                   onSelect={setSelectedBlockId}
@@ -1122,7 +1228,7 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
         <span className="l-ob"><i></i>Obligation</span>
         <span className="l-hob"><i></i>Hobby</span>
         <span className="l-draft"><i></i>Proposed</span>
-        <span className="l-off"><i></i>Off-time</span>
+        <span className="l-off"><i></i>Commitment</span>
         <span className="l-now"><i></i>Now</span>
         <span className="mono" style={{ marginLeft: "auto" }}>
           {hhmm(snapshot.window.start)}-{hhmm(snapshot.window.end)}
@@ -1130,8 +1236,9 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
       </div>
       <div className="note" style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "8px 12px" }}>
         <span>
-          Drag a block to move it. Drag its top or bottom edge to resize.
-          Off-time bands cannot be scheduled over.
+          {isPastWindow
+            ? "Past week — read-only. This routine is kept for reference."
+            : "Drag a block to move it. Drag its top or bottom edge to resize. Commitments cannot be scheduled over."}
         </span>
         <span className="mono">
           {snapshot.blocks.length} blocks, {formatDuration(weekMinutes)} scheduled

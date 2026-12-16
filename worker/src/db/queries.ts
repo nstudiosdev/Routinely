@@ -335,7 +335,7 @@ export async function deleteAllRoutines(env: Env): Promise<number> {
 /** Row shape accepted when persisting the blocks of a generated routine. */
 export interface NewScheduleBlock {
   id: string;
-  taskId: string;
+  taskId: string | null;
   /** 0 = Sunday … 6 = Saturday (day_of_week). */
   day: number;
   /** 'HH:MM' */
@@ -343,6 +343,8 @@ export interface NewScheduleBlock {
   /** 'HH:MM' */
   end: string;
   kind: "fixed" | "flexible";
+  /** NULL = weekly template seed; a date = one board week's private copy. */
+  weekStart?: string | null;
 }
 
 /** Inserts one routine's blocks in a single transactional batch. */
@@ -356,9 +358,9 @@ export async function insertScheduleBlocks(
     blocks.map((b) =>
       env.DB.prepare(
         `INSERT INTO schedule_blocks
-           (id, routine_id, task_id, day_of_week, start_time, end_time, kind)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).bind(b.id, routineId, b.taskId, b.day, b.start, b.end, b.kind),
+           (id, routine_id, task_id, day_of_week, start_time, end_time, kind, week_start)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(b.id, routineId, b.taskId, b.day, b.start, b.end, b.kind, b.weekStart ?? null),
     ),
   );
 }
@@ -367,13 +369,30 @@ export async function insertScheduleBlocks(
 export async function getScheduleBlock(
   env: Env,
   id: string,
-): Promise<{ id: string; routineId: string; taskId: string | null } | null> {
+): Promise<{
+  id: string;
+  routineId: string;
+  taskId: string | null;
+  weekStart: string | null;
+} | null> {
   const row = await env.DB.prepare(
-    "SELECT id, routine_id, task_id FROM schedule_blocks WHERE id = ?",
+    "SELECT id, routine_id, task_id, week_start FROM schedule_blocks WHERE id = ?",
   )
     .bind(id)
-    .first<{ id: string; routine_id: string; task_id: string | null }>();
-  return row ? { id: row.id, routineId: row.routine_id, taskId: row.task_id } : null;
+    .first<{
+      id: string;
+      routine_id: string;
+      task_id: string | null;
+      week_start: string | null;
+    }>();
+  return row
+    ? {
+        id: row.id,
+        routineId: row.routine_id,
+        taskId: row.task_id,
+        weekStart: row.week_start,
+      }
+    : null;
 }
 
 // Fixed events ----------------------------------------------------------------
@@ -931,6 +950,8 @@ export interface ScheduleBlockRecord {
   /** 'HH:MM' */
   end: string;
   kind: "fixed" | "flexible";
+  /** NULL = weekly template; a date = that board week's private copy. */
+  weekStart: string | null;
 }
 
 // Mutable ScheduleBlock fields only — `id`/`routineId` are immutable, so every
@@ -967,7 +988,7 @@ export async function updateScheduleBlock(
       .run();
   }
   const row = await env.DB.prepare(
-    `SELECT id, routine_id, task_id, day_of_week, start_time, end_time, kind
+    `SELECT id, routine_id, task_id, day_of_week, start_time, end_time, kind, week_start
      FROM schedule_blocks WHERE id = ?`,
   )
     .bind(id)
@@ -979,6 +1000,7 @@ export async function updateScheduleBlock(
       start_time: string;
       end_time: string;
       kind: string;
+      week_start: string | null;
     }>();
   return row
     ? {
@@ -989,6 +1011,7 @@ export async function updateScheduleBlock(
         start: row.start_time,
         end: row.end_time,
         kind: row.kind as "fixed" | "flexible",
+        weekStart: row.week_start,
       }
     : null;
 }
@@ -1002,12 +1025,16 @@ export async function updateScheduleBlock(
 export async function listScheduleBlocks(
   env: Env,
   routineId: string,
+  weekStart: string | null = null,
 ): Promise<ScheduleBlockRecord[]> {
   const rows = await env.DB.prepare(
-    `SELECT id, routine_id, task_id, day_of_week, start_time, end_time, kind
-     FROM schedule_blocks WHERE routine_id = ? ORDER BY rowid`,
+    `SELECT id, routine_id, task_id, day_of_week, start_time, end_time, kind, week_start
+     FROM schedule_blocks
+     WHERE routine_id = ?
+       AND ((week_start IS NULL AND ? IS NULL) OR week_start = ?)
+     ORDER BY rowid`,
   )
-    .bind(routineId)
+    .bind(routineId, weekStart, weekStart)
     .all<{
       id: string;
       routine_id: string;
@@ -1016,6 +1043,7 @@ export async function listScheduleBlocks(
       start_time: string;
       end_time: string;
       kind: string;
+      week_start: string | null;
     }>();
   return rows.results.map((row) => ({
     id: row.id,
@@ -1025,11 +1053,25 @@ export async function listScheduleBlocks(
     start: row.start_time,
     end: row.end_time,
     kind: row.kind as "fixed" | "flexible",
+    weekStart: row.week_start,
   }));
 }
 
-// Block submissions (per-occurrence completion) ------------------------------
+/** Distinct week buckets of a routine (NULL = the weekly template seed). */
+export async function listWeekStarts(
+  env: Env,
+  routineId: string,
+): Promise<Array<string | null>> {
+  const rows = await env.DB.prepare(
+    `SELECT DISTINCT week_start FROM schedule_blocks
+     WHERE routine_id = ? ORDER BY week_start`,
+  )
+    .bind(routineId)
+    .all<{ week_start: string | null }>();
+  return rows.results.map((row) => row.week_start);
+}
 
+// Block submissions (per-occurrence completion) ------------------------------
 export interface BlockSubmission {
   blockId: string;
   /** 'YYYY-MM-DD' local date of the occurrence. */

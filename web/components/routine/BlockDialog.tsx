@@ -14,6 +14,7 @@
 import { useEffect, useState } from "react";
 import type { RoutineBlock } from "../../lib/api-routine.ts";
 import { dateLabel, todayISO } from "../../lib/completion.ts";
+import { DESCRIPTION_MAX, TASK_TITLE_MAX } from "../../lib/limits.ts";
 import {
   DAY_LABELS,
   WEEK_COLUMN_ORDER,
@@ -139,12 +140,9 @@ export default function BlockDialog({
   return (
     <div className="modal">
       <div className="scrim" onClick={onClose}></div>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="Block details">
+      <div className="dialog" role="dialog" aria-modal="true" aria-label="Task Details">
         <div className="dialog-head">
-          <h3>Block details</h3>
-          <button className="btn ghost small" type="button" onClick={onClose}>
-            Close
-          </button>
+          <h3>Task Details</h3>
         </div>
 
         <p className="note mono">{dateLabel(date)}</p>
@@ -156,6 +154,7 @@ export default function BlockDialog({
               <input
                 id="block-title"
                 type="text"
+                maxLength={TASK_TITLE_MAX}
                 value={title}
                 disabled={pending}
                 onChange={(event) => setTitle(event.target.value)}
@@ -166,6 +165,7 @@ export default function BlockDialog({
               <textarea
                 id="block-description"
                 rows={3}
+                maxLength={DESCRIPTION_MAX}
                 value={description}
                 disabled={pending}
                 onChange={(event) => setDescription(event.target.value)}

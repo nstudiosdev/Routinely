@@ -2,10 +2,27 @@
 
 import { useCallback, useRef, useState } from "react";
 
-// Theme toggle: dark ⇄ light with a circular View Transition from the toggle.
-// Stored preference wins (localStorage `rc-theme`); default = dark console.
+// Theme toggle: paper (default, daylight) ⇄ ink (after sunset) with a
+// circular View Transition from the toggle. Stored preference wins
+// (localStorage `rc-theme`); no stored preference = the paper theme.
 
 const KEY = "rc-theme";
+
+/**
+ * Chromium keeps a stale snapshot of `backdrop-filter` layers across a View
+ * Transition, which leaves the sticky topbar (and drawer surfaces) painted in
+ * the previous theme after the wipe. Dropping the filter for two frames makes
+ * the compositor re-sample the new theme.
+ */
+function repaintBackdropLayers(): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  root.classList.add("theme-repaint");
+  const clear = () => root.classList.remove("theme-repaint");
+  requestAnimationFrame(() => requestAnimationFrame(clear));
+  // Background tabs throttle rAF: always release the filter reset.
+  window.setTimeout(clear, 120);
+}
 
 type TransitionCapableDocument = {
   startViewTransition?: (update: () => void) => {
@@ -16,27 +33,28 @@ type TransitionCapableDocument = {
 
 export default function ThemeToggle() {
   // Lazy init (not an effect): reads the stored preference once per mount
-  // and syncs the DOM class before paint. SSR renders dark; the button
-  // carries suppressHydrationWarning for the stored-light case.
-  const [light, setLight] = useState(() => {
+  // and syncs the DOM class before paint. SSR renders paper; the button
+  // carries suppressHydrationWarning for the stored-ink case.
+  const [dark, setDark] = useState(() => {
     if (typeof document === "undefined") return false;
-    let stored = false;
+    let stored: string | null = null;
     try {
-      stored = localStorage.getItem(KEY) === "light";
+      stored = localStorage.getItem(KEY);
     } catch {
-      stored = false; // Storage unavailable — stay on the default dark console.
+      stored = null; // Storage unavailable — stay on the paper default.
     }
-    if (stored) document.documentElement.classList.add("light");
-    return stored;
+    const isDark = stored === "dark";
+    if (isDark) document.documentElement.classList.add("dark");
+    return isDark;
   });
   const busy = useRef(false);
 
   const applyTheme = useCallback(() => {
-    const next = !document.documentElement.classList.contains("light");
-    document.documentElement.classList.toggle("light", next);
-    setLight(next);
+    const next = !document.documentElement.classList.contains("dark");
+    document.documentElement.classList.toggle("dark", next);
+    setDark(next);
     try {
-      localStorage.setItem(KEY, next ? "light" : "dark");
+      localStorage.setItem(KEY, next ? "dark" : "light");
     } catch {
       // Quota or access errors keep the DOM state only.
     }
@@ -46,6 +64,9 @@ export default function ThemeToggle() {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const visible = document.visibilityState === "visible";
     const doc = document as unknown as TransitionCapableDocument;
+    // Direction is decided before the class flips: light → dark wipes down,
+    // dark → light wipes up (skiper-style rectangle reveal).
+    const goingDark = !document.documentElement.classList.contains("dark");
     if (doc.startViewTransition && !reduced && visible && !busy.current) {
       busy.current = true;
       let transition: { ready: Promise<void>; finished?: Promise<void> } | null = null;
@@ -58,26 +79,31 @@ export default function ThemeToggle() {
       }
       transition.ready
         .then(() => {
-          const btn = document.getElementById("themeBtn");
-          if (!btn) return;
-          const r = btn.getBoundingClientRect();
-          const x = r.left + r.width / 2;
-          const y = r.top + r.height / 2;
-          const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
-          document.documentElement.animate(
-            { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+          const wipe = document.documentElement.animate(
             {
-              duration: 550,
-              easing: "cubic-bezier(.22,.61,.36,1)",
+              clipPath: goingDark
+                ? ["inset(0% 0% 100% 0%)", "inset(0% 0% 0% 0%)"]
+                : ["inset(100% 0% 0% 0%)", "inset(0% 0% 0% 0%)"],
+            },
+            {
+              duration: 620,
+              easing: "cubic-bezier(.76, 0, .24, 1)",
               pseudoElement: "::view-transition-new(root)",
             },
           );
+          // The wipe's own finish is the reliable end signal; a canceled
+          // animation (interrupted transition) settles immediately too.
+          wipe.finished.then(done, done);
         })
         .catch(() => {
           applyTheme();
         });
+      let settled = false;
       const done = () => {
+        if (settled) return;
+        settled = true;
         busy.current = false;
+        repaintBackdropLayers();
       };
       if (transition.finished && transition.finished.then) transition.finished.then(done, done);
       setTimeout(done, 900); // safety: a stalled transition must never deadlock the toggle
@@ -85,9 +111,11 @@ export default function ThemeToggle() {
       // Fallback: quick global cross-fade.
       document.documentElement.classList.add("theme-anim");
       applyTheme();
+      repaintBackdropLayers();
       setTimeout(() => document.documentElement.classList.remove("theme-anim"), 360);
     } else {
       applyTheme(); // hidden tab or reduced motion: instant swap
+      repaintBackdropLayers();
     }
   }, [applyTheme]);
 
@@ -97,7 +125,7 @@ export default function ThemeToggle() {
       id="themeBtn"
       type="button"
       suppressHydrationWarning
-      aria-label={light ? "Switch to dark mode" : "Switch to light mode"}
+      aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
       onClick={onClick}
     >
       <svg className="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

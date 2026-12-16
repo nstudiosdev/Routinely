@@ -1,6 +1,9 @@
 // Image attach: file picker → base64-encoded `ChatImage`s. Limits are gated
 // at send time by the chat controller (`validateChatImages`, Review Focus
 // #6) — this component only encodes and lists the pending batch.
+//
+// It renders inside the composer card as a paperclip chip plus thumbnails, so
+// pending attachments are visible before the turn is sent.
 
 "use client";
 
@@ -39,10 +42,7 @@ export default function ImageAttach({
   }
 
   return (
-    <div
-      className="note"
-      style={{ margin: "0 14px 8px", display: "flex", flexDirection: "column", gap: 6 }}
-    >
+    <div className="chat-attach">
       <input
         ref={inputRef}
         type="file"
@@ -57,27 +57,36 @@ export default function ImageAttach({
         }}
       />
       <button
-        className="btn ghost small"
+        className="chat-attach-btn"
         type="button"
         disabled={disabled}
         aria-label="Attach images"
         onClick={() => inputRef.current?.click()}
       >
-        Attach images ({images.length})
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M21.4 11.1 12.3 20a5.5 5.5 0 0 1-7.8-7.8l9.2-9.1a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.1a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5" />
+        </svg>
+        {images.length === 0 ? "Attach an image" : `${images.length} attached`}
       </button>
       {images.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: 18 }}>
+        <ul className="chat-thumbs">
           {images.map((image, index) => (
-            <li key={`${image.mimeType}-${index}`}>
-              image {index + 1}{" "}
+            <li key={`${image.mimeType}-${index}`} className="chat-thumb">
+              {/* User-owned data URL: next/image adds no value for a base64 blob. */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={`data:${image.mimeType};base64,${image.data}`}
+                alt={`Attachment ${index + 1}`}
+              />
               <button
-                className="btn ghost small"
                 type="button"
                 disabled={disabled}
                 aria-label={`Remove image ${index + 1}`}
                 onClick={() => onChange(images.filter((_, keep) => keep !== index))}
               >
-                Remove
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true">
+                  <path d="M6 6l12 12M18 6 6 18" />
+                </svg>
               </button>
             </li>
           ))}
