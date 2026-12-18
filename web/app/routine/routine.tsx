@@ -17,8 +17,10 @@ export default function RoutinePage(): React.ReactElement {
   const [tasksWeekStart, setTasksWeekStart] = useState<string | undefined>(undefined);
 
   // The topbar already names the screen; a second heading would repeat it.
+  // `board-view` lets the planner fill the remaining shell height and scroll
+  // its own canvas under sticky day headers.
   return (
-    <div className="view">
+    <div className="view board-view">
       <ProfileGate>
         <WeekGrid
           onOpenTasks={(weekStart) => {

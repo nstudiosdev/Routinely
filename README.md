@@ -14,7 +14,7 @@ Turn tasks, deadlines, documents and fixed commitments into a weekly routine tha
   <img alt="D1" src="https://img.shields.io/badge/Cloudflare-D1-F38020?logo=cloudflare&logoColor=white">
 </p>
 
-Routinely plans a week from the user's real constraints instead of a generic template. It reads tasks, estimates, deadlines, attachment summaries and recurring off-times, asks the model once for a draft, then puts that draft through deterministic validation, a hard-capped repair loop, and a final bounds/overlap sanitizer before anything is saved. The result is a routine you can drag, resize, submit, and chat with.
+Routinely plans a week from the user's real constraints instead of a generic template. It reads tasks, estimates, deadlines and recurring off-times, asks the model once for a draft, then puts that draft through deterministic validation, a hard-capped repair loop, and a final bounds/overlap sanitizer before anything is saved. The result is a routine you can drag, resize, submit, and chat with.
 
 The app is a Next.js client (`web/`) and a Cloudflare Worker API (`worker/`) backed by D1, Queues and a small model registry on NVIDIA NIM.
 
@@ -24,9 +24,8 @@ The app is a Next.js client (`web/`) and a Cloudflare Worker API (`worker/`) bac
 - **Exact-time block dialog**: click a block to edit the task title, description, day, start time and duration down to the minute, or submit/undo the occurrence.
 - **Per-occurrence completion**: submitted blocks are green; unsubmitted blocks whose end has passed are red. State is stored per block and calendar date, so next week starts fresh.
 - **Midnight rollover**: when a day ends the window slides forward and offers to move that day's unfinished blocks to the new day.
-- **Task management from the routine tab**: a Tasks popup replaces the old standalone page, with quick add, full edit dialog, documents and delete. Adding a task with a date and time also creates its block.
-- **Documents that stay in the browser**: PDF/plain-text extraction runs client-side (`pdfjs-dist`); the worker only receives `{ filename, text }` and queues a structured summary.
-- **Daily milestones with proof**: generated one day at a time, tickable, attachable proof documents, overdue rows in red, done rows in green.
+- **Task management from the routine tab**: a Tasks popup replaces the old standalone page, with quick add, full edit dialog and delete. Adding a task with a date and time also creates its block.
+- **Daily milestones**: generated one day at a time, tickable, overdue rows in red, done rows in green.
 - **A chat assistant with real tools**: move/resize blocks, create/update/delete tasks and off-times, tick milestones, regenerate or reset routines, change hours and models. Capped at four tool rounds.
 - **Age-aware chronotype presets**: Early bird, Night owl, and a flexible Custom mode (the whole 24-hour board), derived from published sleep-need and mid-sleep-by-age data.
 - **Streaming chat**: the Next route handler proxies the worker's SSE stream without buffering, so tool progress and tokens appear live.

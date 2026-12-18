@@ -87,32 +87,33 @@ export default function AccountPage(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [controller, profile?.email, profile?.name]);
 
+  const displayName =
+    (snapshot.name ?? "").trim() || snapshot.email || "Your account";
+  const showEmail =
+    snapshot.email.length > 0 && snapshot.email !== displayName;
+
   return (
-    <div
-      className="view"
-      id="view-settings"
-      style={{ display: "flex", flexDirection: "column", gap: "12px" }}
-    >
-      <div className="panel" style={{ marginTop: "4px" }}>
-        <div className="sub" style={{ paddingTop: "20px" }}>Signed in.</div>
-        <div className="identity" style={{ padding: "0 20px 16px" }}>
-          <div className="avatar">{initialsFor(snapshot.email, snapshot.name)}</div>
-          <div className="meta">
-            <b>{snapshot.name ?? snapshot.email}</b>
-            <span>{snapshot.email}</span>
-          </div>
-        </div>
-        <div style={{ padding: "0 20px 20px" }}>
-          <button
-            className="btn ghost"
-            type="button"
-            onClick={() => controller.logout()}
-          >
-            Sign out
-          </button>
-        </div>
-      </div>
+    <div className="view account-view" id="view-settings">
       <ProfileSetup title="Profile" compact />
+      <header className="account-id">
+        <div className="account-avatar" aria-hidden="true">
+          {initialsFor(snapshot.email, snapshot.name)}
+        </div>
+        <div className="account-who">
+          <h2>{displayName}</h2>
+          {showEmail ? <p>{snapshot.email}</p> : null}
+        </div>
+        <button
+          className="btn account-signout"
+          type="button"
+          onClick={() => controller.logout()}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+          </svg>
+          Sign out
+        </button>
+      </header>
     </div>
   );
 }

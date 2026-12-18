@@ -7,8 +7,7 @@
 // Focus #5). Non-today days never auto-generate: empty renders "No milestones"
 // with no CTA (generation is today-only, spec §3.4). Ticks are optimistic with
 // rollback to fetched server truth on PATCH reject; `source` travels verbatim
-// into the provenance line. Proof attach extracts client-side (Task 4) and
-// stores `{ filename, text }`.
+// into the provenance line.
 //
 // The controller owns the contract headlessly (Task 5/6 precedent); the
 // default export is the thin React shell over the real API deps.
@@ -19,17 +18,12 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ApiError } from "../../lib/api.ts";
 import {
-  addMilestoneDocument as defaultAddMilestoneDocument,
   generateMilestones as defaultGenerateMilestones,
-  listMilestoneDocuments as defaultListMilestoneDocuments,
   listMilestones as defaultListMilestones,
   setMilestoneDone as defaultSetMilestoneDone,
   type GenerateMilestonesResult,
   type Milestone,
 } from "../../lib/api-milestones.ts";
-import {
-  extractDocument as defaultExtractDocument,
-} from "../../lib/extract.ts";
 import {
   hasAttempted,
   markAttempted,
@@ -67,14 +61,6 @@ export interface DailyScreenDeps {
     id: string,
     done: boolean,
   ) => Promise<{ milestone: MilestoneView }>;
-  addMilestoneDocument: (
-    id: string,
-    input: { filename: string; text: string },
-  ) => Promise<unknown>;
-  listMilestoneDocuments: (
-    id: string,
-  ) => Promise<{ documents: Array<{ id: string; filename: string }> }>;
-  extractDocument: (file: File) => Promise<{ filename: string; text: string }>;
   getToday?: () => string;
   notify?: (snapshot: DailyScreenSnapshot) => void;
 }
@@ -83,7 +69,6 @@ export interface DailyScreenController {
   getSnapshot: () => DailyScreenSnapshot;
   load: (dayISO: string) => Promise<void>;
   toggleDone: (id: string) => Promise<void>;
-  attachProof: (id: string, file: File) => Promise<void>;
 }
 
 function initialSnapshot(dayISO: string): DailyScreenSnapshot {
@@ -232,49 +217,10 @@ export function createDailyScreenController(
     }
   }
 
-  async function attachProof(id: string, file: File): Promise<void> {
-    let extracted: { filename: string; text: string };
-    try {
-      extracted = await deps.extractDocument(file);
-      await deps.addMilestoneDocument(id, {
-        filename: extracted.filename,
-        text: extracted.text,
-      });
-    } catch (error: unknown) {
-      emit({
-        ...snapshot,
-        banner:
-          error instanceof Error && error.message.length > 0
-            ? error.message
-            : "Could not attach that proof.",
-        bannerStatus: statusOf(error),
-      });
-      return;
-    }
-    // Chip refresh, best-effort: the proof is stored even if this fails.
-    try {
-      const { documents } = await deps.listMilestoneDocuments(id);
-      const latest = snapshot;
-      emit({
-        ...latest,
-        milestones: latest.milestones.map((row) =>
-          row.id === id
-            ? { ...row, documents: documents.map(({ id: docId, filename }) => ({ id: docId, filename })) }
-            : row,
-        ),
-        banner: null,
-        bannerStatus: null,
-      });
-    } catch {
-      emit({ ...snapshot, banner: null, bannerStatus: null });
-    }
-  }
-
   return {
     getSnapshot: () => snapshot,
     load,
     toggleDone,
-    attachProof,
   };
 }
 
@@ -314,9 +260,6 @@ export default function MilestoneList({
       listMilestones: defaultListMilestones,
       generateMilestones: defaultGenerateMilestones,
       setMilestoneDone: defaultSetMilestoneDone,
-      addMilestoneDocument: defaultAddMilestoneDocument,
-      listMilestoneDocuments: defaultListMilestoneDocuments,
-      extractDocument: defaultExtractDocument,
       notify: (next) => setSnapshot(next),
     }),
   );

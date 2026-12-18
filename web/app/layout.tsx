@@ -27,8 +27,12 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: "Routinely",
+  title: {
+    default: "Routinely",
+    template: "%s · Routinely",
+  },
   description: "A gentler weekly routine planner.",
+  applicationName: "Routinely",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

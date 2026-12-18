@@ -14,7 +14,8 @@
 
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useDialog } from "../../lib/use-dialog.ts";
 import {
   createOfftime as defaultCreateOfftime,
   updateOfftime as defaultUpdateOfftime,
@@ -202,6 +203,10 @@ export default function OfTimeDialog({
   const [fields, setFields] = useState<OfftimeDialogFields>(() => fieldsFor(mode));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialog(dialogRef, () => {
+    if (!saving) onClose();
+  });
 
   const editingTitle = mode.kind === "edit" ? "Edit commitment" : "Add commitment";
 
@@ -237,6 +242,7 @@ export default function OfTimeDialog({
     <div className="modal">
       <div className="scrim" onClick={onClose}></div>
       <div
+        ref={dialogRef}
         className="dialog commit-dialog"
         role="dialog"
         aria-modal="true"

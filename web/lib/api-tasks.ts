@@ -1,21 +1,15 @@
-// Task API client — mirrors `worker/src/routes/tasks.ts` (CRUD) and
-// `worker/src/routes/documents.ts` (document intake) exactly.
+// Task API client — mirrors `worker/src/routes/tasks.ts` (CRUD) exactly.
 //
 // - `GET    /api/tasks`                  → `200 { tasks: Task[] }`
 // - `POST   /api/tasks`                  → `201 { task }` (422 on invalid body)
 // - `PATCH  /api/tasks/:id`              → `200 { task }` (404/422)
 // - `DELETE /api/tasks/:id`              → `204` (idempotent)
-// - `GET    /api/tasks/:id/documents`    → `200 { documents: TaskDocument[] }`
-// - `POST   /api/tasks/:id/documents`    → `202 { documentId, status }`
-//   with `{ filename, text }` — the client-extracted text only (the Worker
-//   never parses files; see `lib/extract.ts`).
 
 import { apiRequest } from "./api.ts";
 
 export type TaskType = "obligation" | "hobby";
 export type TaskSource = "manual" | "education" | "work";
 export type VerificationMode = "full" | "acknowledge";
-export type DocumentStatus = "pending" | "cached" | "failed";
 
 export interface Task {
   id: string;
@@ -27,7 +21,6 @@ export interface Task {
   estHoursPerWeek: number;
   estMinutesPerDay: number;
   deadline: string | null;
-  acceptanceCriteria: string | null;
   proofType: string | null;
   verificationMode: VerificationMode;
   createdAt: string;
@@ -42,20 +35,11 @@ export interface CreateTaskInput {
   estHoursPerWeek?: number;
   estMinutesPerDay?: number;
   deadline?: string | null;
-  acceptanceCriteria?: string | null;
   proofType?: string | null;
 }
 
 /** Mirrors the worker's `patchBodySchema` — the same fields, all optional. */
 export type UpdateTaskPatch = Partial<CreateTaskInput>;
-
-export interface TaskDocument {
-  documentId: string;
-  filename: string;
-  status: DocumentStatus;
-  error: string | null;
-  summary: string;
-}
 
 export async function listTasks(): Promise<{ tasks: Task[] }> {
   return apiRequest<{ tasks: Task[] }>("GET", "/tasks");
@@ -76,21 +60,4 @@ export async function updateTask(
 // to void via the guarded empty-body path in `api.ts`.
 export async function deleteTask(id: string): Promise<void> {
   await apiRequest<void>("DELETE", `/tasks/${id}`);
-}
-
-export async function listTaskDocuments(
-  taskId: string,
-): Promise<{ documents: TaskDocument[] }> {
-  return apiRequest<{ documents: TaskDocument[] }>("GET", `/tasks/${taskId}/documents`);
-}
-
-export async function addTaskDocument(
-  taskId: string,
-  input: { filename: string; text: string },
-): Promise<{ documentId: string; status: string }> {
-  return apiRequest<{ documentId: string; status: string }>(
-    "POST",
-    `/tasks/${taskId}/documents`,
-    input,
-  );
 }

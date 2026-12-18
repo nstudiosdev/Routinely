@@ -6,6 +6,8 @@
 
 "use client";
 
+import { useRef } from "react";
+import { useDialog } from "../../lib/use-dialog.ts";
 import { dateLabel } from "../../lib/completion.ts";
 
 export interface RolloverDialogProps {
@@ -27,10 +29,15 @@ export default function RolloverDialog({
   onMove,
   onDecline,
 }: RolloverDialogProps): React.ReactElement {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialog(dialogRef, () => {
+    if (!pending) onDecline();
+  });
   return (
     <div className="modal">
       <div className="scrim" onClick={onDecline}></div>
       <div
+        ref={dialogRef}
         className="dialog"
         role="dialog"
         aria-modal="true"

@@ -11,7 +11,8 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
+import { useDialog } from "../../lib/use-dialog.ts";
 import type { RoutineBlock } from "../../lib/api-routine.ts";
 import { dateLabel, todayISO } from "../../lib/completion.ts";
 import { DESCRIPTION_MAX, TASK_TITLE_MAX } from "../../lib/limits.ts";
@@ -73,14 +74,10 @@ export default function BlockDialog({
   const [pending, setPending] = useState(false);
   const [pendingSubmit, setPendingSubmit] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    function onKey(event: KeyboardEvent): void {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useDialog(dialogRef, () => {
+    if (!pending) onClose();
+  });
 
   const start = parseHHMM(startText);
   const hoursNumber = Math.max(0, Math.min(23, Math.round(Number(hours) || 0)));
@@ -140,7 +137,7 @@ export default function BlockDialog({
   return (
     <div className="modal">
       <div className="scrim" onClick={onClose}></div>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="Task Details">
+      <div ref={dialogRef} className="dialog" role="dialog" aria-modal="true" aria-label="Task Details">
         <div className="dialog-head">
           <h3>Task Details</h3>
         </div>

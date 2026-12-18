@@ -62,7 +62,7 @@ export default function DayColumn({
         return (
           <div
             key={`band-${band.id}`}
-            className="offband"
+            className={`offband${band.end - band.start <= 45 ? " short" : ""}`}
             data-band-id={band.id}
             style={{
               gridColumn: placement.gridColumn,
@@ -103,10 +103,14 @@ function Header({
     <div
       className={`dayname${isToday ? " today" : ""}`}
       style={{ gridColumn: displayIndex + 2 }}
+      aria-current={isToday ? "date" : undefined}
     >
-      <span className="d">
-        {DAY_LABELS[day]?.slice(0, 3) ?? ""} {dateNumber}
-      </span>
+      <div className="day-date-row">
+        <span className="date">{dateNumber}</span>
+        <span className="d">
+          {isToday ? "Today" : DAY_LABELS[day]?.slice(0, 3) ?? ""}
+        </span>
+      </div>
       <span className="free">{freeMinutes > 0 ? free : "full"}</span>
       <span className="load" aria-hidden="true">
         <i style={{ width: `${busyRatio}%` }} />

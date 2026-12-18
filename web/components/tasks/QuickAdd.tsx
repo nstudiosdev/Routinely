@@ -1,5 +1,5 @@
-// Quick-add row — mockup `.add-row`: Enter or Add validates non-empty,
-// creates an obligation with 1 h/week, clears, and hands the row back.
+// Quick-add row: Enter or Add validates non-empty, creates an obligation
+// (1 h/week) or a hobby (30 min/day), clears the title, and hands the row back.
 //
 // Optional schedule: when a start time is set, the task is also given a block
 // on that date/time in the current routine (same day/weekday the user entered).
@@ -8,30 +8,43 @@
 "use client";
 
 import { useState } from "react";
-import { createTask, type Task } from "../../lib/api-tasks.ts";
+import {
+  createTask,
+  type CreateTaskInput,
+  type Task,
+  type TaskType,
+} from "../../lib/api-tasks.ts";
 import {
   createBlock as createBlockApi,
   type CreateBlockInput,
 } from "../../lib/api-routine.ts";
 import { addDaysISO, todayISO, weekdayOf } from "../../lib/completion.ts";
 import { TASK_TITLE_MAX } from "../../lib/limits.ts";
+import SchedulePicker from "./SchedulePicker.tsx";
 
 export const QUICK_ADD_ERROR = "Enter a task title.";
 
 export interface QuickAddProps {
   onAdded: (task: Task) => void;
-  create?: (input: { title: string }) => Promise<{ task: Task }>;
+  create?: (input: CreateTaskInput) => Promise<{ task: Task }>;
   schedule?: (input: CreateBlockInput) => Promise<unknown>;
   /** Board week the Tasks popup was opened from; new blocks join that week. */
   weekStart?: string;
 }
 
+export function quickAddInput(title: string, taskType: TaskType): CreateTaskInput {
+  if (taskType === "hobby") {
+    return { title, type: "hobby", estMinutesPerDay: 30 };
+  }
+  return { title, type: "obligation", estHoursPerWeek: 1 };
+}
+
 async function quickCreate(
-  title: string,
+  input: CreateTaskInput,
   create: QuickAddProps["create"],
 ): Promise<{ task: Task }> {
-  const run = create ?? ((input: { title: string }) => createTask({ ...input, type: "obligation", estHoursPerWeek: 1 }));
-  return run({ title });
+  const run = create ?? ((body: CreateTaskInput) => createTask(body));
+  return run(input);
 }
 
 function parseClock(value: string): number | null {
@@ -60,6 +73,7 @@ export default function QuickAdd({
       : dateMin;
 
   const [title, setTitle] = useState("");
+  const [taskType, setTaskType] = useState<TaskType>("obligation");
   const [date, setDate] = useState(defaultDate);
   const [start, setStart] = useState("");
   const [duration, setDuration] = useState("60");
@@ -124,7 +138,7 @@ export default function QuickAdd({
     setNotice(null);
     setBusy(true);
     try {
-      const { task } = await quickCreate(trimmed, create);
+      const { task } = await quickCreate(quickAddInput(trimmed, taskType), create);
       setTitle("");
 
       let scheduleError: string | null = null;
@@ -144,7 +158,7 @@ export default function QuickAdd({
       if (scheduleError !== null) {
         setError(`Task added, but the block was not: ${scheduleError}`);
       } else if (blockInput === null) {
-        setNotice("Task added. No block was placed because Start is empty.");
+        setNotice("Task added.");
       } else {
         setNotice("Task and block added.");
       }
@@ -156,7 +170,7 @@ export default function QuickAdd({
   }
 
   return (
-    <>
+    <section className="quick-add" aria-label="Add a task">
       <div className="add-row">
         <input
           className={error ? "err" : ""}
@@ -174,66 +188,74 @@ export default function QuickAdd({
             if (event.key === "Enter") void submit();
           }}
         />
-        <button className="btn primary" disabled={busy} onClick={() => void submit()}>
+        <button
+          className="btn primary"
+          type="button"
+          disabled={busy}
+          onClick={() => void submit()}
+        >
           Add
         </button>
       </div>
 
-      {error ? <div className="add-err">{error}</div> : null}
-      {notice ? <p className="note" role="status">{notice}</p> : null}
+      {error ? <div className="add-err" role="alert">{error}</div> : null}
+      {notice ? <p className="note quick-add-note" role="status">{notice}</p> : null}
 
-      <div className="quick-schedule">
-        <div className="field">
-          <label htmlFor="quick-date">Date</label>
-          <input
-            id="quick-date"
-            type="date"
-            min={dateMin}
-            max={dateMax}
-            value={date}
+      <div className="quick-add-kind">
+        <span className="field-label" id="quick-kind-label">
+          Type
+        </span>
+        <div
+          className="kind-switch"
+          role="group"
+          aria-labelledby="quick-kind-label"
+          data-kind={taskType}
+        >
+          <button
+            type="button"
+            aria-pressed={taskType === "obligation"}
             disabled={busy}
-            onChange={(event) => {
-              setDate(event.target.value);
+            onClick={() => {
+              setTaskType("obligation");
               setNotice(null);
             }}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="quick-start">Start</label>
-          <input
-            id="quick-start"
-            type="time"
-            step={60}
-            value={start}
+          >
+            Obligation
+          </button>
+          <button
+            type="button"
+            aria-pressed={taskType === "hobby"}
             disabled={busy}
-            onChange={(event) => {
-              setStart(event.target.value);
+            onClick={() => {
+              setTaskType("hobby");
               setNotice(null);
             }}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="quick-duration">Minutes</label>
-          <input
-            id="quick-duration"
-            type="number"
-            min={15}
-            max={480}
-            step={15}
-            inputMode="numeric"
-            value={duration}
-            disabled={busy}
-            onChange={(event) => {
-              setDuration(event.target.value);
-              setNotice(null);
-            }}
-          />
+          >
+            Hobby
+          </button>
         </div>
       </div>
-      <p className="note">
-        Set a Start time to place a block on the board; leave it empty to add
-        an unscheduled task.
-      </p>
-    </>
+
+      <SchedulePicker
+        date={date}
+        dateMin={dateMin}
+        dateMax={dateMax}
+        start={start}
+        duration={duration}
+        disabled={busy}
+        onDateChange={(next) => {
+          setDate(next);
+          setNotice(null);
+        }}
+        onStartChange={(next) => {
+          setStart(next);
+          setNotice(null);
+        }}
+        onDurationChange={(next) => {
+          setDuration(next);
+          setNotice(null);
+        }}
+      />
+    </section>
   );
 }

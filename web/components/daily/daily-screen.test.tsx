@@ -22,10 +22,9 @@ import {
 import { provenanceLine } from "./MilestoneRow.tsx";
 
 // Headless daily-screen tests: the day's load/generate-guard contract,
-// optimistic tick + rollback, proof attach, and verbatim provenance are
-// exercised through the exported framework-free controller — same precedent as
-// Task 5's headless grid tests and Task 6's headless chat tests (no DOM
-// renderer installed).
+// optimistic tick + rollback, and verbatim provenance are exercised through
+// the exported framework-free controller — same precedent as Task 5's headless
+// grid tests and Task 6's headless chat tests (no DOM renderer installed).
 
 const USER = "user@example.com";
 const TODAY = "2026-12-07";
@@ -61,12 +60,6 @@ function mockDeps(
     ),
     setMilestoneDone: vi.fn(async (id: string, done: boolean) => ({
       milestone: { ...milestoneFixture(), id, done },
-    })),
-    addMilestoneDocument: vi.fn(async () => ({ documentId: "doc-1" })),
-    listMilestoneDocuments: vi.fn(async () => ({ documents: [] })),
-    extractDocument: vi.fn(async (file: File) => ({
-      filename: file.name,
-      text: "extracted-proof-text",
     })),
   };
 }
@@ -148,27 +141,6 @@ describe("daily-screen", () => {
     ).toBe(true);
     expect(snapshot.banner).toBeTruthy();
     expect(snapshot.bannerStatus).toBe(422);
-  });
-
-  it("proof file → extractDocument then addMilestoneDocument with {filename, text}", async () => {
-    const deps = mockDeps();
-    deps.extractDocument = vi.fn(async (file: File) => ({
-      filename: file.name,
-      text: "proof-text-from-file",
-    }));
-    const screen = createDailyScreenController(deps);
-    await screen.load(TODAY);
-    const file = new File(["proof-text-from-file"], "proof.txt", {
-      type: "text/plain",
-    });
-    await screen.attachProof("ms-1", file);
-    expect(deps.extractDocument).toHaveBeenCalledTimes(1);
-    expect(deps.extractDocument).toHaveBeenCalledWith(file);
-    expect(deps.addMilestoneDocument).toHaveBeenCalledTimes(1);
-    expect(deps.addMilestoneDocument).toHaveBeenCalledWith("ms-1", {
-      filename: "proof.txt",
-      text: "proof-text-from-file",
-    });
   });
 
   it("source is carried verbatim as the provenance line", async () => {

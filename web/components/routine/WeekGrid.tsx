@@ -23,7 +23,7 @@
 
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   getLatestRoutine as defaultGetLatest,
   listBlockSubmissions as defaultListSubmissions,
@@ -62,7 +62,6 @@ import {
   dayOfMonth,
   startOfWeekISO,
   todayISO,
-  weekLabel,
   addDaysISO,
   weekdayOf,
 } from "../../lib/completion.ts";
@@ -116,6 +115,56 @@ function hourIsOff(hour: number, window: { start: number; end: number }): boolea
 /** Minutes → zero-padded HH:MM (grid footer). */
 function hhmm(minutes: number): string {
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+const WEEK_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+const BOARD_ROW_PX = 36;
+
+/** Scroll the planner canvas so `minutes` sits just below the sticky header. */
+function scrollBoardTo(
+  scroller: HTMLElement | null,
+  minutes: number,
+  withContext: boolean,
+  smooth: boolean,
+): void {
+  if (scroller === null) return;
+  const offset = (minutes / 60) * BOARD_ROW_PX;
+  const target = Math.max(0, offset - (withContext ? 54 : 0));
+  const reduceMotion =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (smooth && !reduceMotion && typeof scroller.scrollTo === "function") {
+    scroller.scrollTo({ top: target, behavior: "smooth" });
+  } else {
+    scroller.scrollTop = target;
+  }
+}
+
+/** Editorial masthead: "Dec 13 – 19" + "2026". */
+function weekMasthead(windowStart: string): { range: string; year: string } {
+  const start = new Date(`${windowStart}T00:00:00`);
+  const end = new Date(`${addDaysISO(windowStart, 6)}T00:00:00`);
+  const startMonth = WEEK_MONTHS[start.getMonth()];
+  const endMonth = WEEK_MONTHS[end.getMonth()];
+  const range =
+    startMonth === endMonth
+      ? `${startMonth} ${start.getDate()}–${end.getDate()}`
+      : `${startMonth} ${start.getDate()} – ${endMonth} ${end.getDate()}`;
+  return { range, year: String(end.getFullYear()) };
 }
 
 export type { RoutineBlock as RoutineBlockView } from "../../lib/api-routine.ts";
@@ -728,7 +777,7 @@ export function useGridMetrics(
   return {
     toMinutes: (clientY: number) => {
       const box = rect();
-      const HEADER = 52; // sticky day-name row
+      const HEADER = 64; // sticky day-name row
       if (!box || box.height <= HEADER) return 7 * 60;
       const ratio = (clientY - box.top - HEADER) / (box.height - HEADER);
       const minutes = Math.round(ratio * 24 * 60);
@@ -758,6 +807,9 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
     ...INITIAL_SNAPSHOT,
   });
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  /** Week whose initial canvas scroll has already been placed. */
+  const scrolledWeekRef = useRef<string | null>(null);
   const metrics = useGridMetrics(gridRef);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [seedBusy, setSeedBusy] = useState(false);
@@ -915,6 +967,48 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
     void controller.setWeek(startOfWeekISO(todayISO()));
   }
 
+  function jumpToNow(): void {
+    const now = new Date();
+    scrollBoardTo(scrollRef.current, now.getHours() * 60 + now.getMinutes(), true, true);
+  }
+
+  // Place the canvas on first render of each week: now when today is inside
+  // the window, otherwise the window start. Re-renders and refreshes same week
+  // never re-scroll the user.
+  useLayoutEffect(() => {
+    if (snapshot.status !== "ready" || snapshot.blocks.length === 0) {
+      scrolledWeekRef.current = null;
+      return;
+    }
+    const key = snapshot.weekStart;
+    if (scrolledWeekRef.current === key) return;
+    const scroller = scrollRef.current;
+    if (scroller === null) return;
+    scrolledWeekRef.current = key;
+    const now = new Date();
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const isCurrent = key === startOfWeekISO(todayISO());
+    const inWindow =
+      nowMinutes >= snapshot.window.start && nowMinutes <= snapshot.window.end;
+    const targetMinutes = isCurrent && inWindow ? nowMinutes : snapshot.window.start;
+    const withContext = isCurrent && inWindow;
+    scrollBoardTo(scroller, targetMinutes, withContext, false);
+    // If the canvas was still settling its flex height on the first frame,
+    // apply once more after paint before the user can scroll.
+    const frame = window.requestAnimationFrame(() => {
+      if (scrolledWeekRef.current === key) {
+        scrollBoardTo(scroller, targetMinutes, withContext, false);
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [
+    snapshot.status,
+    snapshot.blocks.length,
+    snapshot.weekStart,
+    snapshot.window.start,
+    snapshot.window.end,
+  ]);
+
   /** Explicitly fill an empty week from the routine or the previous week. */
   async function seedFrom(source: WeekSeedSource): Promise<void> {
     if (snapshot.routineId === null || seedBusy) return;
@@ -993,44 +1087,77 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
   const firstWeekday = columnWeekday(snapshot.weekStart, 0);
   const showNow = isCurrentWindow && nowMinutes >= 0 && nowMinutes <= 24 * 60;
   const weekMinutes = snapshot.blocks.reduce((sum, block) => sum + (block.end - block.start), 0);
+  const masthead = weekMasthead(snapshot.weekStart);
 
   return (
     <div className="grid-wrap">
-      <div className="weekbar">
-        <button
-          className="btn ghost small"
-          type="button"
-          aria-label="Previous week"
-          onClick={() => shiftWeek(-7)}
-        >
-          ←
-        </button>
-        <b>{weekLabel(snapshot.weekStart)}</b>
-        <button
-          className="btn ghost small"
-          type="button"
-          aria-label="Next week"
-          onClick={() => shiftWeek(7)}
-        >
-          →
-        </button>
-        {isCurrentWindow ? null : (
-          <button
-            className="btn ghost small"
-            type="button"
-            onClick={goToday}
+      <header className="weekbar">
+        <div className="week-title">
+          <h2
+            className="week-range"
+            aria-label={`Week of ${masthead.range}, ${masthead.year}`}
           >
-            Today
-          </button>
-        )}
-        {isPastWindow ? <span className="past-badge">Read-only</span> : null}
+            <span aria-hidden="true">{masthead.range}</span>
+            <span className="week-year" aria-hidden="true">
+              {masthead.year}
+            </span>
+          </h2>
+        </div>
         <span className="weekbar-spacer" />
-        {onOpenTasks && !isPastWindow ? (
-          <button className="btn small" type="button" onClick={() => onOpenTasks(snapshot.weekStart)}>
-            Tasks
-          </button>
-        ) : null}
-      </div>
+        <div className="week-actions">
+          <div className="week-pager" role="group" aria-label="Week navigation">
+            <button
+              className="week-step"
+              type="button"
+              aria-label="Previous week"
+              onClick={() => shiftWeek(-7)}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m14.5 6-6 6 6 6" />
+              </svg>
+            </button>
+            <button
+              className="week-step"
+              type="button"
+              aria-label="Next week"
+              onClick={() => shiftWeek(7)}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m9.5 6 6 6-6 6" />
+              </svg>
+            </button>
+          </div>
+          {isCurrentWindow ? (
+            <button
+              className="btn ghost small now-jump"
+              type="button"
+              title="Scroll to the current time"
+              onClick={jumpToNow}
+            >
+              <span className="now-dot" aria-hidden="true" />
+              Now
+            </button>
+          ) : (
+            <button
+              className="btn ghost small"
+              type="button"
+              onClick={goToday}
+            >
+              Today
+            </button>
+          )}
+          {isPastWindow ? <span className="past-badge">Read-only</span> : null}
+          {onOpenTasks && !isPastWindow ? (
+            <button
+              className="btn primary small week-tasks"
+              type="button"
+              onClick={() => onOpenTasks(snapshot.weekStart)}
+            >
+              Tasks
+            </button>
+          ) : null}
+        </div>
+      </header>
       {snapshot.banner ? (
         <div
           role="alert"
@@ -1147,7 +1274,7 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
         </div>
       ) : null}
       {snapshot.status === "ready" && snapshot.blocks.length > 0 ? (
-        <div className="grid-scroll">
+        <div className="grid-scroll" ref={scrollRef}>
           <div className="grid" ref={gridRef}>
             <div className="corner" />
             {COLUMNS.map((offset) => {
@@ -1224,26 +1351,19 @@ export default function WeekGrid({ onOpenTasks }: WeekGridProps = {}): React.Rea
           </div>
         </div>
       ) : null}
-      <div className="legend">
-        <span className="l-ob"><i></i>Obligation</span>
-        <span className="l-hob"><i></i>Hobby</span>
-        <span className="l-draft"><i></i>Proposed</span>
-        <span className="l-off"><i></i>Commitment</span>
-        <span className="l-now"><i></i>Now</span>
-        <span className="mono" style={{ marginLeft: "auto" }}>
-          {hhmm(snapshot.window.start)}-{hhmm(snapshot.window.end)}
+      <footer className="board-foot">
+        <div className="legend">
+          <span className="l-ob"><i></i>Obligation</span>
+          <span className="l-hob"><i></i>Hobby</span>
+          <span className="l-draft"><i></i>Proposed</span>
+          <span className="l-off"><i></i>Commitment</span>
+          <span className="l-now"><i></i>Now</span>
+        </div>
+        <span className="board-stats">
+          {snapshot.blocks.length} blocks · {formatDuration(weekMinutes)} scheduled ·{" "}
+          {hhmm(snapshot.window.start)}–{hhmm(snapshot.window.end)}
         </span>
-      </div>
-      <div className="note" style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "8px 12px" }}>
-        <span>
-          {isPastWindow
-            ? "Past week — read-only. This routine is kept for reference."
-            : "Drag a block to move it. Drag its top or bottom edge to resize. Commitments cannot be scheduled over."}
-        </span>
-        <span className="mono">
-          {snapshot.blocks.length} blocks, {formatDuration(weekMinutes)} scheduled
-        </span>
-      </div>
+      </footer>
       {selectedBlock !== null ? (
         <BlockDialog
           block={selectedBlock}

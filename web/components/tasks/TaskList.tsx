@@ -8,8 +8,6 @@ import type { Task } from "../../lib/api-tasks.ts";
 
 export interface TaskListProps {
   tasks: Task[];
-  /** Latest attached filename per task id (document chip data). */
-  latestDocuments?: Record<string, string>;
   onEdit: (task: Task) => void;
   onRemove: (task: Task) => void;
 }
@@ -58,31 +56,35 @@ export function animateRemoveCard(taskId: string, done: () => void): void {
 
 export default function TaskList({
   tasks,
-  latestDocuments = {},
   onEdit,
   onRemove,
 }: TaskListProps): React.ReactElement {
   if (tasks.length === 0) {
-    return <p className="note">No tasks yet - add the first one below.</p>;
+    return (
+      <div className="task-empty">
+        <span className="task-empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="4" y="3.5" width="16" height="17" rx="3" />
+            <path d="M8.5 9h7M8.5 13h7M8.5 17h4" />
+          </svg>
+        </span>
+        <div>
+          <b>No tasks yet</b>
+          <span>Add a task below and it will show up here, ready to plan.</span>
+        </div>
+      </div>
+    );
   }
   return (
-    <>
-      <div className="task-head" aria-hidden="true">
-        <span>Type</span>
-        <span>Task</span>
-        <span>Estimate</span>
-        <span>Deadline</span>
-        <span style={{ textAlign: "right" }}>Actions</span>
-      </div>
+    <ul className="task-list" aria-label="Your tasks">
       {tasks.map((task) => (
         <TaskCard
           key={task.id}
           task={task}
-          latestDocument={latestDocuments[task.id]}
           onEdit={onEdit}
           onRemove={onRemove}
         />
       ))}
-    </>
+    </ul>
   );
 }

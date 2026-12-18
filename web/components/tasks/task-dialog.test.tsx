@@ -19,7 +19,6 @@ const BASE_FIELDS: TaskDialogFields = {
   title: "Algorithms homework",
   taskType: "obligation",
   amount: "4",
-  acceptanceCriteria: "3 problems solved",
 };
 
 const ORIGINAL: Task = {
@@ -32,7 +31,6 @@ const ORIGINAL: Task = {
   estHoursPerWeek: 4,
   estMinutesPerDay: 0,
   deadline: null,
-  acceptanceCriteria: "3 problems solved",
   proofType: null,
   verificationMode: "full",
   createdAt: "2026-12-01T00:00:00.000Z",
@@ -42,7 +40,6 @@ function mockDeps() {
   return {
     createTask: vi.fn(async (input: unknown) => ({ task: { ...ORIGINAL, ...(input as object), id: "task-9" } })),
     updateTask: vi.fn(async () => ({ task: ORIGINAL })),
-    addTaskDocument: vi.fn(async () => ({ documentId: "doc-1", status: "pending" })),
   };
 }
 
@@ -53,7 +50,6 @@ describe("task-dialog", () => {
       submitTaskDialog({
         mode: { kind: "create" },
         fields: { ...BASE_FIELDS, title: "   " },
-        documents: [],
         deps,
       }),
     ).rejects.toThrow("Enter a task title.");
@@ -65,7 +61,6 @@ describe("task-dialog", () => {
     await submitTaskDialog({
       mode: { kind: "create" },
       fields: BASE_FIELDS,
-      documents: [],
       deps,
     });
     expect(deps.createTask).toHaveBeenCalledTimes(1);
@@ -75,7 +70,6 @@ describe("task-dialog", () => {
       type: "obligation",
       source: "manual",
       estHoursPerWeek: 4,
-      acceptanceCriteria: "3 problems solved",
     });
     expect(buildCreateInput(BASE_FIELDS)).toEqual({
       title: "Algorithms homework",
@@ -83,7 +77,6 @@ describe("task-dialog", () => {
       type: "obligation",
       source: "manual",
       estHoursPerWeek: 4,
-      acceptanceCriteria: "3 problems solved",
     });
   });
 
@@ -92,7 +85,6 @@ describe("task-dialog", () => {
     await submitTaskDialog({
       mode: { kind: "edit", task: ORIGINAL },
       fields: { ...BASE_FIELDS, title: "Algorithms redo", amount: "5" },
-      documents: [],
       deps,
     });
     expect(deps.updateTask).toHaveBeenCalledTimes(1);
@@ -104,31 +96,5 @@ describe("task-dialog", () => {
     expect(
       buildUpdatePatch(ORIGINAL, { ...BASE_FIELDS, title: "Algorithms redo", amount: "5" }),
     ).toEqual({ title: "Algorithms redo", estHoursPerWeek: 5 });
-  });
-
-  // Attach-flow gap (Task 4 review): the paperclip buffers `extractDocument`
-  // `{ filename, text }` outputs in `documents`; submit lands each one via
-  // `addTaskDocument(task.id, { filename, text })` after create/update.
-  it("attach flow: buffered documents land via addTaskDocument with {filename, text}", async () => {
-    const deps = mockDeps();
-    const { task } = await submitTaskDialog({
-      mode: { kind: "create" },
-      fields: BASE_FIELDS,
-      documents: [
-        { filename: "notes.txt", text: "solve problems 1-4" },
-        { filename: "plan.md", text: "# Week 3" },
-      ],
-      deps,
-    });
-    expect(task.id).toBe("task-9");
-    expect(deps.addTaskDocument).toHaveBeenCalledTimes(2);
-    expect(deps.addTaskDocument).toHaveBeenNthCalledWith(1, "task-9", {
-      filename: "notes.txt",
-      text: "solve problems 1-4",
-    });
-    expect(deps.addTaskDocument).toHaveBeenNthCalledWith(2, "task-9", {
-      filename: "plan.md",
-      text: "# Week 3",
-    });
   });
 });

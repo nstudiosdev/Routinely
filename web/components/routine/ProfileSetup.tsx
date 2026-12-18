@@ -95,14 +95,38 @@ function PlanPreview({
   age: number | null;
 }): React.ReactElement {
   return (
-    <div className="plan" aria-label="Derived windows">
+    <div className="rhythm-plan" aria-label="Derived windows">
       {previewRows(plan, age).map(([label, value]) => (
-        <div key={label}>
+        <div className="rhythm-plan-row" key={label}>
           <span className="k">{label}</span>
           <span className="v">{value}</span>
         </div>
       ))}
     </div>
+  );
+}
+
+function ChronotypeIcon({ option }: { option: Chronotype }): React.ReactElement {
+  if (option === "early_bird") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+        <path d="M12 4v3M4.9 9.9 7 12M19.1 9.9 17 12M2 18h20M5 18a7 7 0 0 1 14 0" />
+      </svg>
+    );
+  }
+  if (option === "night_owl") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M4 7h8M16 7h4M4 17h3M11 17h9" />
+      <circle cx="14" cy="7" r="2" />
+      <circle cx="9" cy="17" r="2" />
+    </svg>
   );
 }
 
@@ -190,101 +214,135 @@ export default function ProfileSetup({
     }
   }
 
+  const intro = compact
+    ? "Sleep, focus and free hours derived from your age and body clock."
+    : "Age sets how much sleep you need and how early your body clock runs. The routine never schedules over sleep.";
+
   if (loading) {
     return (
-      <div className="panel">
-        <h3>{title}</h3>
-        <div className="setup">
+      <section className={`panel rhythm-panel${compact ? " compact" : ""}`}>
+        <header className="rhythm-head">
+          <h3>{title}</h3>
+          <p className="sub">{intro}</p>
+        </header>
+        <div className="rhythm-loading">
           <p className="note">Loading profile…</p>
+          <div className="daily-skel" aria-hidden="true">
+            <span style={{ width: "44%" }}></span>
+            <span style={{ width: "66%" }}></span>
+          </div>
         </div>
-      </div>
+      </section>
     );
   }
 
   return (
-    <div className="panel">
-      <h3>{title}</h3>
-      {compact ? null : (
-        <div className="sub">
-          Age sets how much sleep you need and how early your body clock runs.
-          The routine never schedules over sleep.
+    <section className={`panel rhythm-panel${compact ? " compact" : ""}`}>
+      <header className="rhythm-head">
+        <div>
+          <h3>{title}</h3>
+          <p className="sub">{intro}</p>
         </div>
-      )}
-      <div className="setup">
-        <div className="field">
-          <label htmlFor="rhythm-age">Age</label>
-          <input
-            id="rhythm-age"
-            type="number"
-            min={13}
-            max={100}
-            inputMode="numeric"
-            placeholder="e.g. 28"
-            value={age}
-            disabled={saving}
-            onChange={(event) => {
-              setAge(event.target.value);
-              setNotice(null);
-            }}
-          />
-          {age.trim() !== "" && !ageValid ? (
-            <span className="note">Enter an age between 13 and 100.</span>
+      </header>
+
+      <div className="rhythm-grid">
+        <div className="rhythm-form">
+          <div className="field rhythm-age">
+            <label htmlFor="rhythm-age">Age</label>
+            <input
+              id="rhythm-age"
+              type="number"
+              min={13}
+              max={100}
+              inputMode="numeric"
+              placeholder="e.g. 28"
+              value={age}
+              disabled={saving}
+              onChange={(event) => {
+                setAge(event.target.value);
+                setNotice(null);
+              }}
+            />
+            {age.trim() !== "" && !ageValid ? (
+              <span className="note">Enter an age between 13 and 100.</span>
+            ) : null}
+          </div>
+
+          <fieldset className="choice-set">
+            <legend>Chronotype</legend>
+            <div className="rhythm-choices">
+              {CHRONOTYPES.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  className="rhythm-choice"
+                  aria-pressed={chronotype === option}
+                  disabled={saving}
+                  onClick={() => {
+                    setChronotype(option);
+                    setNotice(null);
+                  }}
+                >
+                  <span className="rhythm-choice-icon" aria-hidden="true">
+                    <ChronotypeIcon option={option} />
+                  </span>
+                  <span className="rhythm-choice-text">
+                    <b>{CHRONOTYPE_LABELS[option]}</b>
+                    <span>{CHRONOTYPE_BLURBS[option]}</span>
+                  </span>
+                  <span className="rhythm-choice-mark" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          {chronotype === "custom" ? (
+            <p className="note rhythm-note">
+              Flexible schedule: work can land anywhere on the 24-hour board,
+              and no bedtime is assumed.
+            </p>
           ) : null}
         </div>
 
-        <fieldset className="choice-set">
-          <legend>Chronotype</legend>
-          <div className="choices">
-            {CHRONOTYPES.map((option) => (
-              <button
-                key={option}
-                type="button"
-                className="choice"
-                aria-pressed={chronotype === option}
-                disabled={saving}
-                onClick={() => {
-                  setChronotype(option);
-                  setNotice(null);
-                }}
-              >
-                <b>{CHRONOTYPE_LABELS[option]}</b>
-                <span>{CHRONOTYPE_BLURBS[option]}</span>
-              </button>
-            ))}
+        <aside className="rhythm-preview" aria-label="Derived windows">
+          <div className="rhythm-preview-head">
+            <h4>Derived windows</h4>
+            {plan !== null && ageValid ? <span>Age {ageNumber}</span> : null}
           </div>
-        </fieldset>
-
-        {chronotype === "custom" ? (
-          <p className="note">
-            Flexible schedule: work can land anywhere on the 24-hour board, and
-            no bedtime is assumed.
-          </p>
-        ) : null}
-
-        {plan !== null ? <PlanPreview plan={plan} age={ageNumber} /> : null}
-
-        {error !== null ? (
-          <p role="alert" className="add-err">
-            {error}
-          </p>
-        ) : null}
-        {notice !== null ? (
-          <p className="note" role="status">
-            {notice}
-          </p>
-        ) : null}
-
-        <div>
-          <button
-            className="btn primary"
-            type="button"
-            disabled={!canSave}
-            onClick={() => void onSave()}
-          >
-            {saving ? "Saving…" : "Save profile"}
-          </button>
-        </div>
+          {plan !== null ? (
+            <PlanPreview plan={plan} age={ageNumber} />
+          ) : (
+            <p className="rhythm-empty">
+              Pick a chronotype and your sleep, focus and schedulable windows
+              appear here.
+            </p>
+          )}
+        </aside>
       </div>
-    </div>
+
+      <footer className="rhythm-foot">
+        <div className="rhythm-foot-msg">
+          {error !== null ? (
+            <span role="alert" className="err">
+              {error}
+            </span>
+          ) : notice !== null ? (
+            <span role="status" className="ok">
+              {notice}
+            </span>
+          ) : (
+            <span>Saving re-fits your week to the new windows.</span>
+          )}
+        </div>
+        <button
+          className="btn primary"
+          type="button"
+          disabled={!canSave}
+          onClick={() => void onSave()}
+        >
+          {saving ? "Saving…" : "Save profile"}
+        </button>
+      </footer>
+    </section>
   );
 }

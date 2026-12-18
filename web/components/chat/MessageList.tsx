@@ -9,22 +9,43 @@
 // `tool_start` never gets a completion frame cannot leave a stuck line.
 //
 // With no transcript yet the pane shows an invitation plus example requests;
-// picking one only fills the composer (`onSuggestion`) — it never sends.
+// picking one only fills the composer (`onSuggestion`) — it never sends. The
+// changes card from the last round renders as the closing entry of the
+// transcript, where the reply that describes it lives.
 
 "use client";
 
+import type { ChatChange } from "../../lib/api-chat.ts";
 import type { ChatMessage } from "./ChatPane.tsx";
+import ChangesBanner from "./ChangesBanner.tsx";
 
 interface Starter {
   icon: "move" | "plan" | "ask" | "rest";
-  text: string;
+  title: string;
+  prompt: string;
 }
 
 const STARTERS: Starter[] = [
-  { icon: "move", text: "Move my hardest task to the morning." },
-  { icon: "plan", text: "Plan two focus blocks this week." },
-  { icon: "ask", text: "What does my busiest day look like?" },
-  { icon: "rest", text: "Keep Sunday light." },
+  {
+    icon: "move",
+    title: "Move a block",
+    prompt: "Move my hardest task to the morning.",
+  },
+  {
+    icon: "plan",
+    title: "Shape the week",
+    prompt: "Plan two focus blocks this week.",
+  },
+  {
+    icon: "ask",
+    title: "Ask about your week",
+    prompt: "What does my busiest day look like?",
+  },
+  {
+    icon: "rest",
+    title: "Protect time",
+    prompt: "Keep Sunday light.",
+  },
 ];
 
 function StarterIcon({ icon }: { icon: Starter["icon"] }): React.ReactElement {
@@ -64,7 +85,9 @@ export default function MessageList({
   streaming = "",
   activity = "",
   progress = [],
+  changes = [],
   onSuggestion,
+  onDismissChanges,
 }: {
   transcript: ChatMessage[];
   sending: boolean;
@@ -74,8 +97,11 @@ export default function MessageList({
   activity?: string;
   /** Compact progress lines from tool calls in the in-flight round. */
   progress?: string[];
+  /** Changes applied by the last settled round, shown as its closing entry. */
+  changes?: ChatChange[];
   /** Fills the composer with an example request (never sends). */
   onSuggestion?: (prompt: string) => void;
+  onDismissChanges?: () => void;
 }): React.ReactElement {
   const empty = transcript.length === 0 && !sending;
 
@@ -89,24 +115,27 @@ export default function MessageList({
         <div className="chat-empty">
           <span className="chat-empty-mark" aria-hidden="true" />
           <h2>
-            Ask for a <em>change</em>.
+            What should we <em>change</em>?
           </h2>
           <p>
-            Say what should move, shrink or stay. The assistant edits the board
-            and reports what it changed.
+            Tell the assistant in plain words. It edits the board, tasks and
+            commitments, then reports what moved.
           </p>
           <div className="chat-starters" role="group" aria-label="Example requests">
             {STARTERS.map((starter) => (
               <button
-                key={starter.text}
+                key={starter.title}
                 type="button"
                 className="chat-starter"
-                onClick={() => onSuggestion?.(starter.text)}
+                onClick={() => onSuggestion?.(starter.prompt)}
               >
                 <span className="chat-starter-icon">
                   <StarterIcon icon={starter.icon} />
                 </span>
-                <span className="chat-starter-text">{starter.text}</span>
+                <span className="chat-starter-text">
+                  <b>{starter.title}</b>
+                  <span>{starter.prompt}</span>
+                </span>
                 <span className="chat-starter-go" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M5 12h14M13 6l6 6-6 6" />
@@ -115,6 +144,10 @@ export default function MessageList({
               </button>
             ))}
           </div>
+          <p className="chat-empty-cap">
+            Moves and resizes blocks · edits tasks and commitments · ticks
+            milestones
+          </p>
         </div>
       ) : null}
 
@@ -124,6 +157,9 @@ export default function MessageList({
           className={`chat-turn ${turn.role === "user" ? "ask" : "reply"}`}
           aria-live="polite"
         >
+          {turn.role === "assistant" ? (
+            <span className="chat-avatar" aria-hidden="true" />
+          ) : null}
           <div className="chat-bubble">
             <span className="chat-sr">
               {turn.role === "user" ? "You said: " : "Assistant said: "}
@@ -134,7 +170,8 @@ export default function MessageList({
       ))}
 
       {sending ? (
-        <div className="chat-turn assistant">
+        <div className="chat-turn reply">
+          <span className="chat-avatar" aria-hidden="true" />
           <div className="chat-bubble chat-typing" aria-live="off">
             {progress.length > 0 ? (
               // Progress lines can repeat verbatim within one round, so the key
@@ -170,6 +207,10 @@ export default function MessageList({
             )}
           </div>
         </div>
+      ) : null}
+
+      {!sending && changes.length > 0 ? (
+        <ChangesBanner changes={changes} onDismiss={() => onDismissChanges?.()} />
       ) : null}
     </div>
   );

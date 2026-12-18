@@ -6,7 +6,6 @@
 export const TASK_TITLE_MAX = 120;
 export const COMMITMENT_TITLE_MAX = 80;
 export const DESCRIPTION_MAX = 2_000;
-export const ACCEPTANCE_MAX = 200;
 export const ANSWER_MAX = 2_000;
 export const CHAT_MESSAGE_MAX = 8_000;
 export const HHMM_MAX = 5;

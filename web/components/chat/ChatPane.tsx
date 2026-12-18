@@ -33,7 +33,6 @@ import { useRoutineRefresh } from "../routine/RefreshProvider.tsx";
 import MessageList from "./MessageList.tsx";
 import Composer from "./Composer.tsx";
 import ModelSelector from "./ModelSelector.tsx";
-import ChangesBanner from "./ChangesBanner.tsx";
 import ImageAttach from "./ImageAttach.tsx";
 
 export interface ChatMessage extends ChatTurn {
@@ -77,6 +76,8 @@ export interface ChatPaneController {
   getSnapshot: () => ChatPaneSnapshot;
   setModel: (model: string | null) => void;
   send: (message: string, images?: ChatImage[]) => Promise<void>;
+  /** Clears the local transcript and notices; keeps the chosen model. */
+  reset: () => void;
   dismissNotices: () => void;
 }
 
@@ -184,6 +185,13 @@ export function createChatController(
       emit({ ...snapshot, error: null, errorStatus: null, changes: [] });
     },
 
+    reset: (): void => {
+      // In-flight rounds still call back; a reset mid-round would re-populate
+      // the cleared transcript when they settle.
+      if (snapshot.sending) return;
+      emit({ ...INITIAL_SNAPSHOT, model: snapshot.model });
+    },
+
     send: async (message: string, images: ChatImage[] = []): Promise<void> => {
       if (snapshot.sending) return;
 
@@ -214,6 +222,7 @@ export function createChatController(
         progress: [],
         error: null,
         errorStatus: null,
+        changes: [],
       });
 
       // Raw round output; only `done.reply` is authoritative.
@@ -365,6 +374,15 @@ export default function ChatPane(): React.ReactElement {
     }
   }
 
+  function handleNewChat(): void {
+    controller.reset();
+    setDraft("");
+    setImages([]);
+  }
+
+  const canReset =
+    snapshot.transcript.length > 0 && !snapshot.sending;
+
   return (
     <>
       <div className="chat-toolbar">
@@ -372,17 +390,27 @@ export default function ChatPane(): React.ReactElement {
           value={snapshot.model}
           onSelect={(model) => controller.setModel(model)}
         />
+        {canReset ? (
+          <button
+            type="button"
+            className="chat-new"
+            onClick={handleNewChat}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+            New chat
+          </button>
+        ) : null}
       </div>
-      <ChangesBanner
-        changes={snapshot.changes}
-        onDismiss={() => controller.dismissNotices()}
-      />
       <MessageList
         transcript={snapshot.transcript}
         sending={snapshot.sending}
         streaming={snapshot.streaming}
         activity={snapshot.activity}
         progress={snapshot.progress}
+        changes={snapshot.changes}
+        onDismissChanges={() => controller.dismissNotices()}
         onSuggestion={(prompt) => {
           setDraft(prompt);
           setFocusTick((tick) => tick + 1);

@@ -5,12 +5,13 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   deleteOfftime,
   listOfftimes,
   type Offtime,
 } from "../../lib/api-offtimes.ts";
+import { useDialog } from "../../lib/use-dialog.ts";
 import { daysFromRecurRule } from "../../lib/rrule.ts";
 import OfTimeList, {
   animateRemoveFrame,
@@ -51,6 +52,8 @@ export default function OffTimesPage(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<OfftimeDialogMode | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<Offtime | null>(null);
+  const confirmRef = useRef<HTMLDivElement | null>(null);
+  useDialog(confirmRef, () => setConfirmTarget(null), confirmTarget !== null);
 
   // Initial load runs once on mount; every setState below lands after an
   // await (subscription-style), never synchronously in the effect body.
@@ -196,6 +199,7 @@ export default function OffTimesPage(): React.ReactElement {
         <div className="modal">
           <div className="scrim" onClick={() => setConfirmTarget(null)}></div>
           <div
+            ref={confirmRef}
             className="dialog"
             role="alertdialog"
             aria-modal="true"

@@ -52,6 +52,25 @@ function formatMinutes(minutes: number): string {
   return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
 }
 
+/** 15:00 → "3:00 PM" (midnight at 24:00 reads 12:00 AM). */
+function formatClockLabel(minutes: number): string {
+  const clamped = Math.min(Math.max(Math.round(minutes), 0), 24 * 60);
+  const hour24 = Math.floor(clamped / 60) % 24;
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  const suffix = hour24 >= 12 ? "PM" : "AM";
+  return `${hour12}:${String(clamped % 60).padStart(2, "0")} ${suffix}`;
+}
+
+/** 15:00–16:30 → "3:00–4:30 PM". */
+function clockRangeLabel(start: number, end: number): string {
+  const startLabel = formatClockLabel(start);
+  const endLabel = formatClockLabel(end);
+  if (startLabel.slice(-2) === endLabel.slice(-2)) {
+    return `${startLabel.slice(0, -3)}–${endLabel}`;
+  }
+  return `${startLabel}–${endLabel}`;
+}
+
 /** Grid placement: full 24-hour canvas, 36px rows (15 min = 9px). */
 export function blockPlacement(
   displayIndex: number,
@@ -104,10 +123,15 @@ export default function RoutineBlock({
     displayIndex: number;
     clientX: number;
     clientY: number;
+    /** Canvas scroll at pointer-down, so auto-scroll keeps the block under the pointer. */
+    scrollLeft: number;
+    scrollTop: number;
     /** Pointer offset inside the block, so it tracks the grab point 1:1. */
     grabOffsetY: number;
     moved: boolean;
   } | null>(null);
+  const pointerPos = useRef<{ x: number; y: number } | null>(null);
+  const autoScrollFrame = useRef<number | null>(null);
 
   const shown = preview ?? { day: block.day, start: block.start, end: block.end };
   const shownIndex = columnForDay(shown.day);
@@ -218,6 +242,10 @@ export default function RoutineBlock({
       if (flipTimer.current !== null) window.clearTimeout(flipTimer.current);
       if (clearTimer.current !== null) window.clearTimeout(clearTimer.current);
       if (dropTimer.current !== null) window.clearTimeout(dropTimer.current);
+      if (autoScrollFrame.current !== null) {
+        window.cancelAnimationFrame(autoScrollFrame.current);
+        autoScrollFrame.current = null;
+      }
     },
     [],
   );
@@ -249,6 +277,112 @@ export default function RoutineBlock({
     }, 600);
   }
 
+  function stopAutoScroll(): void {
+    if (autoScrollFrame.current !== null) {
+      window.cancelAnimationFrame(autoScrollFrame.current);
+      autoScrollFrame.current = null;
+    }
+    pointerPos.current = null;
+  }
+
+  /** Recompute drag transform / drop target / resize preview at a pointer position. */
+  function updateGestureAt(clientX: number, clientY: number): void {
+    const current = gesture.current;
+    if (!current) return;
+    if (current.mode === "drag") {
+      const el = elementRef.current;
+      const scroller = el?.closest(".grid-scroll") as HTMLElement | null;
+      const scrolledX = (scroller?.scrollLeft ?? 0) - current.scrollLeft;
+      const scrolledY = (scroller?.scrollTop ?? 0) - current.scrollTop;
+      if (el !== null) {
+        el.style.transition = "none";
+        el.style.transform = `translate3d(${
+          clientX - current.clientX + scrolledX
+        }px, ${clientY - current.clientY + scrolledY}px, 0)`;
+      }
+      const targetDay = columnDay(metrics.columnIndexAt(clientX));
+      const start = snap15(metrics.toMinutes(clientY - current.grabOffsetY));
+      const { day, start: clamped } = applyDrag(
+        { day: current.origin.day, start: current.origin.start, duration },
+        start - current.origin.start,
+        targetDay - current.origin.day,
+        dayWindow,
+      );
+      setDragTarget((previous) =>
+        previous !== null && previous.day === day && previous.start === clamped
+          ? previous
+          : { day, start: clamped },
+      );
+    } else {
+      const proposed = snap15(metrics.toMinutes(clientY));
+      const clamped = clampResize(
+        current.edge,
+        proposed,
+        occupants,
+        { start: current.origin.start, end: current.origin.end },
+        dayWindow,
+      );
+      setPreview(
+        current.edge === "start"
+          ? { day: current.origin.day, start: clamped, end: current.origin.end }
+          : { day: current.origin.day, start: current.origin.start, end: clamped },
+      );
+    }
+  }
+
+  /** Edge auto-scroll while dragging or resizing near the canvas viewport edges. */
+  function autoScrollTick(): void {
+    const current = gesture.current;
+    const pointer = pointerPos.current;
+    const scroller = elementRef.current?.closest(".grid-scroll") as HTMLElement | null;
+    if (
+      current === null ||
+      pointer === null ||
+      scroller === null ||
+      current.moved === false
+    ) {
+      autoScrollFrame.current =
+        current === null || pointer === null || scroller === null
+          ? null
+          : window.requestAnimationFrame(autoScrollTick);
+      return;
+    }
+    const rect = scroller.getBoundingClientRect();
+    const HEADER = 64;
+    const TOP_ZONE = rect.top + HEADER + 26;
+    const BOTTOM_ZONE = rect.bottom - 44;
+    const LEFT_ZONE = rect.left + 44;
+    const RIGHT_ZONE = rect.right - 44;
+    const MAX_STEP = 16;
+    let dy = 0;
+    let dx = 0;
+    if (pointer.y < TOP_ZONE) {
+      dy = -Math.ceil(Math.min(MAX_STEP, ((TOP_ZONE - pointer.y) / 56) * MAX_STEP));
+    } else if (pointer.y > BOTTOM_ZONE) {
+      dy = Math.ceil(Math.min(MAX_STEP, ((pointer.y - BOTTOM_ZONE) / 56) * MAX_STEP));
+    }
+    if (pointer.x < LEFT_ZONE) {
+      dx = -Math.ceil(Math.min(MAX_STEP, ((LEFT_ZONE - pointer.x) / 56) * MAX_STEP));
+    } else if (pointer.x > RIGHT_ZONE) {
+      dx = Math.ceil(Math.min(MAX_STEP, ((pointer.x - RIGHT_ZONE) / 56) * MAX_STEP));
+    }
+    let scrolled = false;
+    if (dy !== 0) {
+      const before = scroller.scrollTop;
+      scroller.scrollTop = before + dy;
+      if (scroller.scrollTop !== before) scrolled = true;
+    }
+    if (dx !== 0) {
+      const before = scroller.scrollLeft;
+      scroller.scrollLeft = before + dx;
+      if (scroller.scrollLeft !== before) scrolled = true;
+    }
+    if (scrolled && gesture.current === current) {
+      updateGestureAt(pointer.x, pointer.y);
+    }
+    autoScrollFrame.current = window.requestAnimationFrame(autoScrollTick);
+  }
+
   function beginGesture(
     event: React.PointerEvent<HTMLElement>,
     nextMode: "drag" | "resize",
@@ -257,6 +391,7 @@ export default function RoutineBlock({
     if (readOnly) return;
     (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
     const el = elementRef.current;
+    const scroller = el?.closest(".grid-scroll") as HTMLElement | null;
     if (nextMode === "drag" && el !== null) {
       el.style.transition = "none";
       el.style.transform = "";
@@ -270,9 +405,15 @@ export default function RoutineBlock({
       displayIndex,
       clientX: event.clientX,
       clientY: event.clientY,
+      scrollLeft: scroller?.scrollLeft ?? 0,
+      scrollTop: scroller?.scrollTop ?? 0,
       grabOffsetY: rect === null ? 0 : event.clientY - rect.top,
       moved: false,
     };
+    pointerPos.current = { x: event.clientX, y: event.clientY };
+    if (autoScrollFrame.current === null) {
+      autoScrollFrame.current = window.requestAnimationFrame(autoScrollTick);
+    }
     setMode(nextMode);
     event.preventDefault();
     event.stopPropagation();
@@ -287,48 +428,13 @@ export default function RoutineBlock({
     ) {
       current.moved = true;
     }
-    if (current.mode === "drag") {
-      const el = elementRef.current;
-      if (el !== null) {
-        el.style.transition = "none";
-        el.style.transform = `translate3d(${event.clientX - current.clientX}px, ${
-          event.clientY - current.clientY
-        }px, 0)`;
-      }
-      const targetDay = columnDay(metrics.columnIndexAt(event.clientX));
-      const start = snap15(
-        metrics.toMinutes(event.clientY - current.grabOffsetY),
-      );
-      const { day, start: clamped } = applyDrag(
-        { day: current.origin.day, start: current.origin.start, duration },
-        start - current.origin.start,
-        targetDay - current.origin.day,
-        dayWindow,
-      );
-      setDragTarget((previous) =>
-        previous !== null && previous.day === day && previous.start === clamped
-          ? previous
-          : { day, start: clamped },
-      );
-    } else {
-      const proposed = snap15(metrics.toMinutes(event.clientY));
-      const clamped = clampResize(
-        current.edge,
-        proposed,
-        occupants,
-        { start: current.origin.start, end: current.origin.end },
-        dayWindow,
-      );
-      setPreview(
-        current.edge === "start"
-          ? { day: current.origin.day, start: clamped, end: current.origin.end }
-          : { day: current.origin.day, start: current.origin.start, end: clamped },
-      );
-    }
+    pointerPos.current = { x: event.clientX, y: event.clientY };
+    updateGestureAt(event.clientX, event.clientY);
     event.preventDefault();
   }
 
   function onPointerUp(event: React.PointerEvent<HTMLElement>): void {
+    stopAutoScroll();
     const current = gesture.current;
     gesture.current = null;
     setMode("idle");
@@ -406,6 +512,7 @@ export default function RoutineBlock({
   const shownDuration = Math.max(shown.end - shown.start, 15);
   const durationLabel = formatDuration(shownDuration);
   const sizeClass = shownDuration >= 90 ? " tall" : shownDuration <= 30 ? " short" : "";
+  const rangeLabel = clockRangeLabel(shown.start, shown.end);
   const statusClass =
     status === "done" ? " done" : status === "overdue" ? " overdue" : "";
   const className = `block ${taskClass}${sizeClass}${draft ? " draft" : ""}${
@@ -458,6 +565,7 @@ export default function RoutineBlock({
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={() => {
+        stopAutoScroll();
         gesture.current = null;
         setPreview(null);
         setDragTarget(null);
@@ -468,6 +576,13 @@ export default function RoutineBlock({
           dropTimer.current = null;
         }
         dropRect.current = null;
+      }}
+      onKeyDown={(event) => {
+        if (readOnly) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onSelect?.(block.id);
+        }
       }}
     >
       {readOnly ? null : (
@@ -489,9 +604,21 @@ export default function RoutineBlock({
           onPointerUp={onPointerUp}
         />
       )}
-      <div className="n">{label}</div>
-      <span className="t">
-        {durationLabel}
+      <div className="n">
+        {status === "done" ? (
+          <svg className="block-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M5 12.5l4.2 4.2L19 7" />
+          </svg>
+        ) : status === "overdue" ? (
+          <svg className="block-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7.5V12M12 15.5v.5" />
+          </svg>
+        ) : null}
+        <span className="n-text">{label}</span>
+      </div>
+      <span className="t" title={rangeLabel}>
+        {rangeLabel}
       </span>
       {readOnly ? null : (
         <div

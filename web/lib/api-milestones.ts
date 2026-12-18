@@ -9,9 +9,6 @@
 //   created: true }` (one gateway call) or `200 { milestones, created: false }`
 //   when the day already has rows; `422 malformed milestone output` on a bad
 //   model reply (no rows inserted).
-// - `POST /api/milestones/:id/documents` `{ filename, text }` → `200
-//   { document }` — the client-extracted proof text, stored verbatim.
-// - `GET  /api/milestones/:id/documents` → `200 { documents }`.
 //
 // Every route answers JSON, so the frozen `apiRequest` client parses them all
 // (no 204 empty-body arm anywhere on this surface).
@@ -35,12 +32,6 @@ export interface Milestone {
   done: boolean;
   createdAt: string;
   documents: MilestoneDocumentChip[];
-}
-
-export interface MilestoneDocument {
-  id: string;
-  filename: string;
-  createdAt: string;
 }
 
 export interface GenerateMilestonesResult {
@@ -76,26 +67,6 @@ export async function setMilestoneDone(
     "PATCH",
     `/milestones/${id}`,
     { done },
-  );
-}
-
-export async function listMilestoneDocuments(
-  id: string,
-): Promise<{ documents: MilestoneDocument[] }> {
-  return apiRequest<{ documents: MilestoneDocument[] }>(
-    "GET",
-    `/milestones/${id}/documents`,
-  );
-}
-
-export async function addMilestoneDocument(
-  id: string,
-  input: { filename: string; text: string },
-): Promise<{ document: MilestoneDocument }> {
-  return apiRequest<{ document: MilestoneDocument }>(
-    "POST",
-    `/milestones/${id}/documents`,
-    input,
   );
 }
 

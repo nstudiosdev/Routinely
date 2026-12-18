@@ -36,18 +36,16 @@ mechanism, not vibes.
 
 ## Operating Context
 
-**[inferred]** Local development first: Flutter dev server + `wrangler dev`
+**[inferred]** Local development first: Next.js dev server + `wrangler dev`
 worker on localhost; no paid Cloudflare plans; Google OAuth client ID configured
-locally (web). Documents are parsed client-side before upload.
+locally (web).
 
 ## Capabilities and Constraints
 
-**[inferred]** Google sign-in → session JWT (7-day); task CRUD; per-task
-document attachments (client-extracted PDF text → queued AI summary, chips
-pending/cached/failed with retry); PDF text
-extraction client-side; AI generation with max 1 clarifying-question round;
-deterministic routine validation; accept/regenerate/report-unrealistic flows.
-Clients never call the model provider directly.
+**[inferred]** Google sign-in → session JWT (7-day); task CRUD; AI generation
+with max 1 clarifying-question round; deterministic routine validation;
+accept/regenerate/report-unrealistic flows. Clients never call the model
+provider directly.
 
 ## Evidence on Hand
 
